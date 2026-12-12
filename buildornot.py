@@ -361,11 +361,13 @@ def search_github(query: str, limit: int) -> list[Candidate]:
     )
     response = request_json(url, headers=headers, auth=f"Bearer {token}" if token else None, retries=0)
     items = response.get("items")
+    if not isinstance(items, list):
+        raise HttpError(0, "expected an 'items' list in the search response")
     matches = [
         Candidate("github", str(i.get("full_name") or ""), str(i.get("html_url") or ""),
                   str(i.get("description") or ""), int(i.get("stargazers_count") or 0),
                   str(i.get("pushed_at") or "")[:10])
-        for i in (items if isinstance(items, list) else [])
+        for i in items
         if isinstance(i, dict) and not i.get("private") and i.get("html_url")
     ]
     return IncompleteResults(matches) if response.get("incomplete_results") is True else matches
@@ -376,10 +378,12 @@ def search_hn(query: str, limit: int) -> list[Candidate]:
         {"query": query, "tags": "story", "hitsPerPage": limit}
     )
     hits = request_json(url, retries=1).get("hits")
+    if not isinstance(hits, list):
+        raise HttpError(0, "expected a 'hits' list in the search response")
     return [
         Candidate("hn", str(h["title"]), str(h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID')}"),
                   str(h.get("story_text") or ""), int(h.get("points") or 0), str(h.get("created_at") or "")[:10])
-        for h in (hits if isinstance(hits, list) else [])
+        for h in hits
         if isinstance(h, dict) and h.get("title")
     ]
 
