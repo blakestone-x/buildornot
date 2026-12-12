@@ -279,6 +279,17 @@ class PriorArtTests(unittest.TestCase):
         self.assertEqual(gh.call_count, 1)
         self.assertEqual(len(notes), 1)
 
+    def test_late_failures_preserve_earlier_search_coverage(self) -> None:
+        for first in ([], [repo(20)]):
+            with self.subTest(first=first), \
+                    mock.patch.object(bon, "search_github", side_effect=[first, bon.HttpError(429, "limit")]), \
+                    mock.patch.object(bon, "search_hn", side_effect=bon.HttpError(503, "down")):
+                notes: list[str] = []
+                found, status = bon.find_prior_art(["first", "second"], notes)
+                self.assertEqual(status, "partial")
+                self.assertEqual(found, first)
+                self.assertTrue(any("earlier" in n for n in notes))
+
     def test_no_queries_is_not_run(self) -> None:
         self.assertEqual(bon.find_prior_art([], []), ([], "not run"))
 
@@ -480,6 +491,21 @@ class OutputTests(unittest.TestCase):
         self.assertNotIn("Holding it back", bon.report_text(self.record(), crowded, None))
         held = bon.decide(answers(STRONG, deals={"blocked_access": 0.6}), [])
         self.assertIn("Holding it back", bon.report_markdown(self.record(), held))
+
+    def test_cli_distinguishes_incomplete_search_from_no_matches(self) -> None:
+        for status, label in (("partial", "incomplete"), ("failed", "failed"), ("not run", "not run")):
+            for mode in ([], ["--md"]):
+                stdout = io.StringIO()
+                with self.subTest(status=status, mode=mode), redirect_stdout(stdout), redirect_stderr(io.StringIO()), \
+                        mock.patch.object(bon, "pick_search_terms", return_value=([] if status == "not run" else ["pdf"], None)), \
+                        mock.patch.object(bon, "find_prior_art", return_value=([], status)), \
+                        mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG)}):
+                    self.assertEqual(bon.main(["Convert Markdown notes to PDF", "--no-save", *mode]), 0)
+                    text = stdout.getvalue()
+                    self.assertIn("MAYBE", text)
+                    self.assertIn(f"search {label}", text)
+                    self.assertNotIn("Searched GitHub and Hacker News", text)
+                    self.assertNotIn("nothing found doing the same job", text)
 
     def test_closed_pipe_does_not_crash(self) -> None:
         class ClosedPipe(io.StringIO):

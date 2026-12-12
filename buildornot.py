@@ -384,6 +384,7 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
     if not queries:
         return [], "not run"
     found: dict[str, Candidate] = {}
+    checked: set[str] = set()  # even an empty result is a successful check
     down: set[str] = set()  # sources that failed once this run; don't retry them per query
     sources = (("GitHub", search_github, 6), ("Hacker News", search_hn, 4))
     for q in queries:
@@ -393,14 +394,16 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
             try:
                 for c in search(q, limit):
                     found.setdefault(c.url, c)
+                checked.add(name)
             except HttpError as exc:  # a failed search lowers coverage; it doesn't stop the verdict
                 down.add(name)
+                coverage = "only earlier queries were checked" if name in checked else "its prior art wasn't checked"
                 if exc.status in (403, 429):
                     hint = "; set GITHUB_TOKEN to raise it" if name == "GitHub" else ""
-                    notes.append(f"{name} rate limit reached, so its prior art wasn't checked{hint}")
+                    notes.append(f"{name} rate limit reached, so {coverage}{hint}")
                 else:
-                    notes.append(f"{name} search failed, so its prior art wasn't checked ({str(exc)[:120]})")
-    status: SearchStatus = "complete" if not down else "failed" if len(down) == len(sources) else "partial"
+                    notes.append(f"{name} search failed, so {coverage} ({str(exc)[:120]})")
+    status: SearchStatus = "complete" if not down else "partial" if checked else "failed"
     return list(found.values())[:12], status
 
 
@@ -566,6 +569,14 @@ def score_line(v: Verdict) -> str:
     return f"score {v.composite:.2f}; BUILD at {YES_AT:.2f} or more, DON'T BUILD at {NO_AT:.2f} or less"
 
 
+def search_warning(r: Json) -> str:
+    return {
+        "partial": "search incomplete; matches may be missing",
+        "failed": "search failed; prior art unknown",
+        "not run": "search not run; prior art unknown",
+    }.get(r.get("search_status", "complete"), "")
+
+
 def report_text(r: Json, v: Verdict, saved: Path | None) -> str:
     state = r["request"]["state"]
     lines = [f"\n  {v.verdict}  ({v.strength})", f"  {score_line(v)}\n", f"  {state['idea']}"]
@@ -578,8 +589,12 @@ def report_text(r: Json, v: Verdict, saved: Path | None) -> str:
         if items:
             lines.append(f"  {title}:")
             lines += [f"    {mark} {i}" for i in items]
-    terms = ", ".join(f'"{q}"' for q in r["queries"]) or "nothing (no usable search terms)"
-    lines.append(f"\n  Searched GitHub and Hacker News for: {terms}")
+    terms = ", ".join(f'"{q}"' for q in r["queries"])
+    warning = search_warning(r)
+    if warning:
+        lines.append(f"\n  Prior art: {warning}" + (f" (terms: {terms})" if terms else ""))
+    else:
+        lines.append(f"\n  Searched GitHub and Hacker News for: {terms}")
     if v.overlaps:
         lines += [f"    {c.overlap:.0%} likely same job  {c.title} ({c.traction} {c.unit})  {c.url}"
                   for c in v.overlaps[:5]]
@@ -604,11 +619,15 @@ def report_markdown(r: Json, v: Verdict) -> str:
         if items:
             lines.append(f"**{title}**")
             lines += [f"- {i}" for i in items]
-    if v.overlaps:
+    warning = search_warning(r)
+    if warning:
+        lines.append(f"**Prior art**: {warning}")
+    elif v.overlaps:
         lines.append("**Prior art**")
+    if v.overlaps:
         lines += [f"- {c.overlap:.0%} likely same job: [{c.title[:80]}](<{c.url}>) ({c.traction} {c.unit})"
                   for c in v.overlaps[:3]]
-    else:
+    elif not warning:
         lines.append(f"**Prior art**: nothing found doing the same job ({len(state['prior_art'])} results)")
     lines += [f"-# {n}" for n in r["notes"]]
     lines.append("-# buildornot: hand-set weights, not yet calibrated against outcomes")
