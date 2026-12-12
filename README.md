@@ -46,7 +46,7 @@ A verdict on a one-line idea with no context is mostly a verdict on the wording.
 | --- | --- |
 | `--for` | Who it's for and the use case. |
 | `--builder` | Your skills, time and any audience you already have. |
-| `--md` | Short Markdown report, ready to paste into Discord (links won't unfurl). |
+| `--md` | Markdown for one Discord message. Long reports are marked as shortened; oversized links may appear as titles only. |
 | `--json` | Everything, including every raw Jev answer. |
 | `--search` | Your own prior-art search terms, when the automatic ones miss. |
 | `--no-save` | Don't save the run. |

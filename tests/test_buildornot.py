@@ -491,6 +491,38 @@ class OutputTests(unittest.TestCase):
         self.assertIn("(<https://github.com/o/r0>)", md)
         self.assertIn("> for: writers", md)
 
+    def test_cli_markdown_handles_long_links_and_emoji_without_losing_the_verdict(self) -> None:
+        record = self.record()
+        record["request"]["state"]["idea"] = "A study tool " + "📘" * 300
+        record["search_status"] = "partial"
+        candidates = [repo(1, "o/first"), repo(1, "o/second")]
+        candidates[0].url = "https://example.org/" + "x" * 2500
+        verdict = bon.decide(answers(STRONG, overlaps=[0.9, 0.8]), candidates, "partial")
+        output = io.StringIO()
+        with mock.patch.object(bon, "run", return_value=(verdict, record)), redirect_stdout(output):
+            self.assertEqual(bon.main(["A study tool for readers", "--md", "--no-save"]), 0)
+        text = output.getvalue()
+        self.assertLessEqual(len(text.encode("utf-16-le")) // 2, 2000)
+        self.assertIn("**MAYBE**", text)
+        self.assertIn("Holding it back from BUILD", text)
+        self.assertIn("search incomplete", text)
+        self.assertIn("o/first", text)
+        self.assertNotIn("https://example.org/", text)
+        self.assertIn("(<https://github.com/o/second>)", text)
+        self.assertIn("shortened", text)
+        self.assertIn("not yet calibrated", text)
+        self.assertIn(candidates[0].url, bon.report_text(record, verdict, None))
+
+    def test_markdown_preserves_dealbreakers_when_notes_overflow(self) -> None:
+        record = self.record()
+        record["notes"] = ["very long note " * 300]
+        verdict = bon.decide(answers(STRONG, deals={"blocked_access": 1.0}), [])
+        text = bon.report_markdown(record, verdict)
+        self.assertLess(len(text), 2000)
+        self.assertIn("**DON'T BUILD**", text)
+        self.assertIn(verdict.dealbreakers[0], text)
+        self.assertIn("not yet calibrated", text)
+
     def test_text_report_shows_strength_score_search_and_save_path(self) -> None:
         v = bon.decide(answers(STRONG), [])
         text = bon.report_text(self.record(), v, Path("/tmp/run.json"))

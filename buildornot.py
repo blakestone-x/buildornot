@@ -621,30 +621,67 @@ def report_text(r: Json, v: Verdict, saved: Path | None) -> str:
 
 
 def report_markdown(r: Json, v: Verdict) -> str:
-    """Short enough for one Discord message; links wrapped in <> so they don't unfurl."""
+    """Fit one message without splitting links or dropping the verdict and warnings."""
     state = r["request"]["state"]
+    held = v.held_back if v.verdict == "MAYBE" else []
+    sections = (("Deal-breakers", v.dealbreakers), ("Holding it back from BUILD", held),
+                ("For", v.reasons_for), ("Against", v.reasons_against))
+    warning = search_warning(r)
+    prior = "**Prior art**"
+    if warning:
+        prior += f": {warning}"
+    elif not v.overlaps:
+        prior += f": nothing found doing the same job ({len(state['prior_art'])} results)"
+    footer = "-# buildornot: hand-set weights, not yet calibrated against outcomes"
+
+    def fits(lines: list[str]) -> bool:
+        # Count non-BMP characters (including many emoji) as two units.
+        # Leave room for the CLI's final newline, including CRLF on Windows.
+        return len(os.linesep.join(lines).encode("utf-16-le", errors="replace")) // 2 <= 1998
+
+    def match_line(c: Candidate, link: bool) -> str:
+        title = c.title[:80]
+        label = f"[{title}](<{c.url}>)" if link else title
+        return f"- {c.overlap:.0%} likely same job: {label} ({c.traction} {c.unit})"
+
     lines = [f"**{v.verdict}** ({v.strength}), {score_line(v)}", f"> {state['idea'][:300]}"]
     if state["for_whom"] != "not stated":
         lines.append(f"> for: {state['for_whom'][:200]}")
-    held = v.held_back if v.verdict == "MAYBE" else []
-    for title, items in (("Deal-breakers", v.dealbreakers), ("Holding it back from BUILD", held),
-                         ("For", v.reasons_for), ("Against", v.reasons_against)):
+    full = lines.copy()
+    for title, items in sections:
         if items:
-            lines.append(f"**{title}**")
-            lines += [f"- {i}" for i in items]
-    warning = search_warning(r)
-    if warning:
-        lines.append(f"**Prior art**: {warning}")
-    elif v.overlaps:
-        lines.append("**Prior art**")
-    if v.overlaps:
-        lines += [f"- {c.overlap:.0%} likely same job: [{c.title[:80]}](<{c.url}>) ({c.traction} {c.unit})"
-                  for c in v.overlaps[:3]]
-    elif not warning:
-        lines.append(f"**Prior art**: nothing found doing the same job ({len(state['prior_art'])} results)")
-    lines += [f"-# {n}" for n in r["notes"]]
-    lines.append("-# buildornot: hand-set weights, not yet calibrated against outcomes")
-    return "\n".join(lines)
+            full.append(f"**{title}**")
+            full.extend(f"- {i}" for i in items)
+    through_reasons = len(full)
+    full.append(prior)
+    full.extend(match_line(c, True) for c in v.overlaps[:3])
+    full.extend(f"-# {n}" for n in r["notes"])
+    full.append(footer)
+    if fits(full):
+        return "\n".join(full)
+
+    # Keep the main reason on each side before spending space on links and notes.
+    tail = ["-# Report shortened to fit one message.", footer]
+    if fits(full[:through_reasons] + [prior] + tail):
+        lines = full[:through_reasons]
+    else:
+        for title, items in sections:
+            if items:
+                reason = items[0] if len(items[0]) <= 180 else items[0][:179] + "…"
+                group = [f"**{title}**", f"- {reason}"]
+                if fits(lines + group + [prior] + tail):
+                    lines.extend(group)
+    lines.append(prior)
+    for candidate in v.overlaps[:3]:
+        for link in (True, False):
+            line = match_line(candidate, link)
+            if fits(lines + [line] + tail):
+                lines.append(line)
+                break
+    for note in r["notes"]:
+        if fits(lines + [f"-# {note}"] + tail):
+            lines.append(f"-# {note}")
+    return "\n".join(lines + tail)
 
 
 # ---------------------------------------------------------------- main
