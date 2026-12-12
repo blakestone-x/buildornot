@@ -53,6 +53,18 @@ A verdict on a one-line idea with no context is mostly a verdict on the wording.
 
 Each run is saved as a new file in `~/.buildornot/runs/` (set `BUILDORNOT_HOME` to move it), including your idea text. A run costs a few thousand Jev input tokens, well under a cent. Each run makes up to two GitHub searches, and unauthenticated GitHub search allows 10 a minute, so set `GITHUB_TOKEN` if you run it a lot. Only public repositories are searched either way.
 
+## Revisit saved ideas offline
+
+```bash
+buildornot --history
+buildornot --history --json
+```
+
+See up to ten recent verdicts without a key, a network call, or a new judgment. Runs are sorted by
+the timestamp in their filenames, so editing an older outcome won't move it to the top. JSON output
+includes only the filename, idea text, original verdict, strength and composite score. It still
+contains your ideas. Invalid run files are skipped with a warning on stderr.
+
 ## Reading the verdict
 
 The first line is the verdict and how strong it is. BUILD and DON'T BUILD are **clear**, **leaning** or **close call**. A MAYBE says which way it **leans** (build or don't build), or that it's **held back** from BUILD by one of the reasons below. The second line is the score behind it and the lines it's measured against (BUILD at 0.60 or more, DON'T BUILD at 0.42 or less), or the deal-breaker that stopped it.

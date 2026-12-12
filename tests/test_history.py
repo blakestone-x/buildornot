@@ -1,0 +1,81 @@
+"""Offline saved-run inventory through the CLI, with isolated run files only."""
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import buildornot as bon
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.runs = Path(home.name) / "runs"
+        for mocker in (patch.object(bon, "HOME", Path(home.name)),
+                       patch.object(bon, "run", side_effect=AssertionError("must stay offline")),
+                       patch.object(bon, "save_run", side_effect=AssertionError("must not save"))):
+            mocker.start()
+            self.addCleanup(mocker.stop)
+
+    def history(self, *args):
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            status = bon.main(["--history", *args])
+        return status, output.getvalue(), errors.getvalue()
+
+    def test_empty_history_does_not_create_storage(self):
+        self.assertEqual(self.history(), (0, "No saved runs.\n", ""))
+        self.assertEqual(json.loads(self.history("--json")[1]), [])
+        self.assertFalse(self.runs.exists())
+
+    def test_newest_first_skips_invalid_files_and_omits_raw_payloads(self):
+        self.runs.mkdir()
+        record = {"request": {"state": {"idea": "Plan meals for students", "builder": "OMITTED"}},
+                  "verdict": "MAYBE", "strength": "held back", "composite": 0.73,
+                  "response": {"answers": "OMITTED"}, "outcome": "OMITTED"}
+        for suffix in ("-10", "-2", ""):
+            (self.runs / f"20260101-120000-1234abcd{suffix}.json").write_text(json.dumps(record), encoding="utf-8")
+        (self.runs / "20260102-120000-1234abcd.json").write_text("{", encoding="utf-8")
+        (self.runs / "unrelated.json").write_text("not a run", encoding="utf-8")
+        status, output, errors = self.history("--json")
+        self.assertEqual(status, 0)
+        rows = json.loads(output)
+        self.assertEqual([r["file"] for r in rows],
+                         [f"20260101-120000-1234abcd{s}.json" for s in ("-10", "-2", "")])
+        self.assertEqual(rows[0]["verdict"], "MAYBE")
+        self.assertEqual(rows[0]["composite"], 0.73)
+        self.assertNotIn("OMITTED", output + errors)
+        self.assertIn("Skipped 1", errors)
+        text = self.history()[1]
+        self.assertIn("MAYBE (held back)", text)
+        self.assertIn("Plan meals for students", text)
+
+    def test_history_limits_valid_runs_not_files_examined(self):
+        self.runs.mkdir()
+        for day in range(1, 13):
+            record = {"request": {"state": {"idea": f"Example {day}"}}, "verdict": "BUILD",
+                      "strength": "clear", "composite": 0.92}
+            path = self.runs / f"202601{day:02d}-120000-1234abcd.json"
+            path.write_text(json.dumps(record) if day != 11 else "null", encoding="utf-8")
+        before = sorted(self.runs.iterdir())
+        rows = json.loads(self.history("--json")[1])
+        self.assertEqual(len(rows), 10)
+        self.assertEqual(rows[0]["idea"], "Example 12")
+        self.assertEqual(rows[-1]["idea"], "Example 2")
+        self.assertEqual(sorted(self.runs.iterdir()), before)
+
+    def test_history_rejects_live_options(self):
+        for args in (("a full sentence idea",), ("--builder", "developer"), ("--md",)):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as error:
+                self.history(*args)
+            self.assertEqual(error.exception.code, 2)
+
+    def test_unreadable_directory_is_not_empty_history(self):
+        self.runs.write_text("not a directory", encoding="utf-8")
+        status, output, errors = self.history()
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("buildornot:", errors)

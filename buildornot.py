@@ -11,6 +11,7 @@ import hashlib
 import http.client
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -708,9 +709,63 @@ def save_run(record: Json) -> Path | None:
         return None  # saving is a convenience; never fail the verdict over it
 
 
+def recent_runs() -> tuple[list[Json], int]:
+    """Read at most ten valid saved summaries, without rescoring or using file modification times."""
+    runs = HOME / "runs"
+    files: list[tuple[str, int, Path]] = []
+    try:
+        for path in runs.iterdir():
+            match = re.fullmatch(r"([0-9]{8}-[0-9]{6}-[0-9a-f]{8})(?:-([0-9]{1,2}))?\.json", path.name)
+            if match and not path.is_symlink():
+                files.append((match[1], int(match[2] or 0), path))
+    except FileNotFoundError:
+        return [], 0
+    except OSError as exc:
+        raise BuildOrNotError(f"Cannot list saved runs in {runs}: {exc.strerror}") from exc
+
+    rows: list[Json] = []
+    skipped = 0
+    for _, _, path in sorted(files, reverse=True):
+        try:
+            if not path.is_file():
+                skipped += 1
+                continue
+            record = json.loads(path.read_text(encoding="utf-8"))
+            idea = record["request"]["state"]["idea"]
+            verdict, strength, score = record["verdict"], record["strength"], record["composite"]
+            if not (isinstance(idea, str) and isinstance(strength, str)
+                    and verdict in ("BUILD", "MAYBE", "DON'T BUILD")
+                    and type(score) in (float, int) and math.isfinite(score)):
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+            skipped += 1
+            continue
+        rows.append({"file": path.name, "idea": idea, "verdict": verdict, "strength": strength, "composite": score})
+        if len(rows) == 10:
+            break
+    return rows, skipped
+
+
+def print_history(as_json: bool) -> None:
+    rows, skipped = recent_runs()
+    if skipped:
+        print(f"buildornot: Skipped {skipped} unreadable or invalid saved run(s).", file=sys.stderr)
+    if as_json:
+        print(json.dumps(rows, indent=2))
+    elif not rows:
+        print("No readable saved runs." if skipped else "No saved runs.")
+    else:
+        print(f"Saved runs in {HOME / 'runs'}:")
+        for row in rows:
+            print(f"  {row['file']}  {row['verdict']} ({row['strength']})  {row['composite']:.2f}")
+            print(f"    {row['idea']}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="buildornot", description="Should you build this side project?")
-    parser.add_argument("idea", help="the idea, in a sentence or two")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--history", action="store_true", help="list the last ten saved verdicts offline")
+    mode.add_argument("idea", nargs="?", help="the idea, in a sentence or two")
     parser.add_argument("--for", dest="for_whom", default="", help="who it's for and the use case")
     parser.add_argument("--builder", default="", help="your skills, time and any audience you already have")
     parser.add_argument("--search", default=None, help="your own prior-art search terms")
@@ -723,16 +778,16 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):  # Windows consoles default to cp1252
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    try:
-        verdict, record = run(args.idea, args.for_whom, args.builder, args.search)
-    except BuildOrNotError as exc:
-        print(f"buildornot: {exc}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        return 130
-    saved = None if args.no_save else save_run(record)
+    if args.history and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
+        parser.error("--history can only be combined with --json")
 
     try:
+        if args.history:
+            print_history(args.json)
+            sys.stdout.flush()
+            return 0
+        verdict, record = run(args.idea, args.for_whom, args.builder, args.search)
+        saved = None if args.no_save else save_run(record)
         if args.json:
             print(json.dumps(record, indent=2))
         elif args.md:
@@ -740,6 +795,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(report_text(record, verdict, saved))
         sys.stdout.flush()
+    except BuildOrNotError as exc:
+        print(f"buildornot: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
     except BrokenPipeError:  # output piped into something that closed early, like `head`
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     return 0
