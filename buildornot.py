@@ -346,6 +346,10 @@ def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[
     return list(dict.fromkeys([" ".join(best), ranked[0]])), response
 
 
+class IncompleteResults(list[Candidate]):
+    """Usable matches from an explicitly incomplete search, even if the list is empty."""
+
+
 def search_github(query: str, limit: int) -> list[Candidate]:
     headers = {"Accept": "application/vnd.github+json"}
     token = os.environ.get("GITHUB_TOKEN")
@@ -354,14 +358,16 @@ def search_github(query: str, limit: int) -> list[Candidate]:
         # order: sorting by stars surfaces keyword-stuffed spam.
         {"q": f"{query} in:name,description is:public", "per_page": limit}
     )
-    items = request_json(url, headers=headers, auth=f"Bearer {token}" if token else None, retries=0).get("items")
-    return [
+    response = request_json(url, headers=headers, auth=f"Bearer {token}" if token else None, retries=0)
+    items = response.get("items")
+    matches = [
         Candidate("github", str(i.get("full_name") or ""), str(i.get("html_url") or ""),
                   str(i.get("description") or ""), int(i.get("stargazers_count") or 0),
                   str(i.get("pushed_at") or "")[:10])
         for i in (items if isinstance(items, list) else [])
         if isinstance(i, dict) and not i.get("private") and i.get("html_url")
     ]
+    return IncompleteResults(matches) if response.get("incomplete_results") is True else matches
 
 
 def search_hn(query: str, limit: int) -> list[Candidate]:
@@ -385,6 +391,7 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
         return [], "not run"
     found: dict[str, Candidate] = {}
     checked: set[str] = set()  # even an empty result is a successful check
+    incomplete = False
     down: set[str] = set()  # sources that failed once this run; don't retry them per query
     sources = (("GitHub", search_github, 6), ("Hacker News", search_hn, 4))
     for q in queries:
@@ -392,7 +399,12 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
             if name in down:
                 continue
             try:
-                for c in search(q, limit):
+                matches = search(q, limit)
+                if isinstance(matches, IncompleteResults) and not incomplete:
+                    # Keep the matches and continue with later queries, unlike a source outage.
+                    incomplete = True
+                    notes.append(f"{name} reported incomplete results; some matches may be missing")
+                for c in matches:
                     found.setdefault(c.url, c)
                 checked.add(name)
             except HttpError as exc:  # a failed search lowers coverage; it doesn't stop the verdict
@@ -403,7 +415,7 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
                     notes.append(f"{name} rate limit reached, so {coverage}{hint}")
                 else:
                     notes.append(f"{name} search failed, so {coverage} ({str(exc)[:120]})")
-    status: SearchStatus = "complete" if not down else "partial" if checked else "failed"
+    status: SearchStatus = "failed" if not checked else "partial" if down or incomplete else "complete"
     return list(found.values())[:12], status
 
 
@@ -512,7 +524,7 @@ def decide(answers: Json, candidates: list[Candidate], search_status: SearchStat
     if search_status in ("failed", "not run"):
         held_back.append("Prior art wasn't checked, so 'already solved' is a guess")
     elif search_status == "partial":
-        held_back.append("Part of the prior-art search failed, so 'already solved' may be missing matches")
+        held_back.append("Part of the prior-art search was incomplete, so 'already solved' may be missing matches")
 
     verdict: VerdictName
     if breakers:

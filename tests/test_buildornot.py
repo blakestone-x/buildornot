@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import io
+import json
 import os
 import sys
 import tempfile
@@ -313,6 +314,20 @@ class PriorArtTests(unittest.TestCase):
         self.assertEqual([c.title for c in found], ["ok/public"])
         self.assertIn("is:public", req.call_args.args[0].replace("%3A", ":"))
 
+    def test_incomplete_github_keeps_matches_and_checks_the_next_query(self) -> None:
+        replies = [
+            {"incomplete_results": True, "items": [{"full_name": "o/first", "html_url": "https://example.org/1"}]},
+            {"hits": []},
+            {"incomplete_results": False, "items": [{"full_name": "o/next", "html_url": "https://example.org/2"}]},
+            {"hits": []},
+        ]
+        notes: list[str] = []
+        with mock.patch.object(bon, "request_json", side_effect=replies):
+            found, status = bon.find_prior_art(["first", "next"], notes)
+        self.assertEqual([c.title for c in found], ["o/first", "o/next"])
+        self.assertEqual(status, "partial")
+        self.assertIn("GitHub", notes[0])
+
     def test_null_result_lists_are_empty(self) -> None:
         with mock.patch.object(bon, "request_json", return_value={"items": None}):
             self.assertEqual(bon.search_github("x", 6), [])
@@ -506,6 +521,21 @@ class OutputTests(unittest.TestCase):
                     self.assertIn(f"search {label}", text)
                     self.assertNotIn("Searched GitHub and Hacker News", text)
                     self.assertNotIn("nothing found doing the same job", text)
+
+    def test_cli_incomplete_github_holds_back_an_otherwise_clear_build(self) -> None:
+        for incomplete, status, verdict in ((True, "partial", "MAYBE"), (False, "complete", "BUILD")):
+            stdout = io.StringIO()
+            replies = [{"items": [], "incomplete_results": incomplete}, {"hits": []}]
+            with self.subTest(incomplete=incomplete), redirect_stdout(stdout), redirect_stderr(io.StringIO()), \
+                    mock.patch.object(bon, "request_json", side_effect=replies), \
+                    mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG)}):
+                self.assertEqual(bon.main(["Convert Markdown notes to PDF", "--search", "pdf",
+                                           "--no-save", "--json"]), 0)
+                record = json.loads(stdout.getvalue())
+                self.assertEqual(record["search_status"], status)
+                self.assertEqual(record["verdict"], verdict)
+                if incomplete:
+                    self.assertIn("missing results", record["request"]["state"]["search"]["status"])
 
     def test_closed_pipe_does_not_crash(self) -> None:
         class ClosedPipe(io.StringIO):
