@@ -33,7 +33,8 @@ python buildornot.py --replay examples/replay.json
 
 The [synthetic example](examples/replay.json) scores **MAYBE (0.57)**. An established
 alternative does the same job. In a copy, change `overlap_0.noul` from `0.9` to
-`0.4` and replay it: the 0.08 penalty disappears, giving **BUILD (0.65)**.
+`0.4` and run `python buildornot.py --replay COPY.json --what-if`: the 0.08
+penalty disappears, giving **BUILD (0.65)**.
 
 To judge a new idea you need a [TypeSafe](https://typesafe.ai) API key.
 
@@ -83,6 +84,19 @@ a history summary. Older files without `search_status`, `request.state` (idea
 and prior art) or the required `response.answers` cannot be replayed.
 The result includes your idea and reasons, but not raw responses or links:
 the stored alternatives omit URLs.
+
+New runs include an evidence checksum. Replay checks the idea, ordered prior
+art, questions, model responses and search details together: moving a match
+would attach its answer to the wrong alternative. A mismatch stops replay.
+Changing `outcome` or a saved verdict doesn't affect this check.
+
+- **Matched** means the checksum agrees, not that the evidence is authentic.
+  Anyone editing the file can replace the checksum.
+- **Unverified** means no checksum was present, as in older runs and the example.
+- **What-if** (`--replay FILE --what-if`) scores intentional edits without
+  checking the checksum. It still requires valid inputs. Work on a copy.
+
+Replay JSON reports `evidence` as `matched`, `unverified` or `what-if`.
 
 ## Reading the verdict
 

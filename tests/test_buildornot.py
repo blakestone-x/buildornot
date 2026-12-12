@@ -628,8 +628,55 @@ class OutputTests(unittest.TestCase):
 class ReplayTests(unittest.TestCase):
     example = Path(__file__).resolve().parents[1] / "examples" / "replay.json"
 
+    def test_reordered_alternatives_require_explicit_what_if(self) -> None:
+        matches = [repo(30, "demo/established"), repo(1, "demo/new")]
+        reply = {"model": "synthetic", "answers": answers({"solved": 3}, overlaps=[0.9, 0.1])}
+        with mock.patch.object(bon, "find_prior_art", return_value=(matches, "complete")), \
+                mock.patch.object(bon, "ask_jev", return_value=reply):
+            _, record = bon.run("A synthetic idea with two possible alternatives.", search="demo")
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "run.json"
+            path.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+            original = bon.replay(path)
+            self.assertEqual((original["evidence"], original["verdict"]), ("matched", "MAYBE"))
+
+            record["request"]["state"]["prior_art"].reverse()
+            path.write_text(json.dumps(record), encoding="utf-8")
+            before = path.read_bytes()
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(bon.main(["--replay", str(path), "--json"]), 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("checksum mismatch", err.getvalue())
+            self.assertIn("--what-if", err.getvalue())
+            with redirect_stdout(out):
+                self.assertEqual(bon.main(["--replay", str(path), "--what-if", "--json"]), 0)
+            changed = json.loads(out.getvalue())
+            self.assertEqual((changed["evidence"], changed["verdict"]), ("what-if", "BUILD"))
+            self.assertEqual(path.read_bytes(), before)
+
+            del record["response"]["answers"]["overlap_1"]
+            path.write_text(json.dumps(record), encoding="utf-8")
+            with self.assertRaises(bon.BuildOrNotError):
+                bon.replay(path, what_if=True)
+
+    def test_checksum_covers_inputs_and_never_treats_a_bad_digest_as_absent(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        sample["evidence_sha256"] = bon.evidence_digest(sample)
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "run.json"
+            for field, key, value in ((sample, "model", "other"), (sample, "search_status", "partial"),
+                                      (sample["request"]["state"], "idea", "changed"),
+                                      (sample["response"]["answers"]["pain"], "score", 1),
+                                      (sample, "evidence_sha256", None)):
+                with self.subTest(key=key), mock.patch.dict(field, {key: value}):
+                    path.write_text(json.dumps(sample), encoding="utf-8")
+                    with self.assertRaisesRegex(bon.BuildOrNotError, "checksum mismatch"):
+                        bon.replay(path)
+
     def test_example_shows_impact_of_established_alternative(self) -> None:
         actual = bon.replay(self.example)
+        self.assertEqual(actual["evidence"], "unverified")
         self.assertEqual((actual["verdict"], actual["composite"]), ("MAYBE", 0.57))
         self.assertIn("example/link-check", actual["reasons_against"][0])
         sample = json.loads(self.example.read_text(encoding="utf-8"))
@@ -659,6 +706,7 @@ class ReplayTests(unittest.TestCase):
             self.assertNotIn("private outcome", out.getvalue())
             result = json.loads(out.getvalue())
             self.assertEqual(result["verdict"], "MAYBE")
+            self.assertEqual(result["evidence"], "matched")
             self.assertEqual(result["composite"], v.composite)
             self.assertEqual(result["held_back"], v.held_back)
             self.assertIn("30 points", result["reasons_against"][0])

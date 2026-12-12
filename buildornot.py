@@ -727,7 +727,17 @@ def run(idea: str, for_whom: str = "", builder: str = "", search: str | None = N
         "composite": verdict.composite, "held_back": verdict.held_back, "dealbreakers": verdict.dealbreakers,
         "outcome": None,  # fill in later (shipped? used? abandoned?) to calibrate
     }
+    record["evidence_sha256"] = evidence_digest(record)
     return verdict, record
+
+
+def evidence_digest(record: Json) -> str:
+    """Bind the ordered prior art to its positional answers, not to a verdict or later outcome."""
+    fields = ("model", "queries", "search_status", "request", "response", "search_term_response")
+    evidence = {key: record[key] for key in fields if key in record}
+    # Sort object keys only. Array order matters: overlap_0 judges prior_art[0].
+    encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def save_run(record: Json) -> Path | None:
@@ -787,7 +797,7 @@ def recent_runs() -> tuple[list[Json], int]:
     return rows, skipped
 
 
-def replay(path: Path) -> Json:
+def replay(path: Path, *, what_if: bool = False) -> Json:
     """Recompute the decision from recorded evidence, not the saved verdict."""
     def number(value: Any, high: int = 1) -> None:
         if type(value) not in (int, float) or not 0 <= value <= high:
@@ -802,6 +812,15 @@ def replay(path: Path) -> Json:
                 or not isinstance(state["idea"], str) or not isinstance(state["prior_art"], list)
                 or not isinstance(answers, dict)):
             raise ValueError
+
+        evidence = "unverified"
+        if what_if:
+            evidence = "what-if"
+        elif "evidence_sha256" in record:
+            if record["evidence_sha256"] != evidence_digest(record):
+                raise BuildOrNotError("Replay evidence checksum mismatch. Use the original run or pass "
+                                      "--what-if to explore an intentional edit.")
+            evidence = "matched"
 
         # for_jev() stores the source and traction, but not the URL.
         candidates: list[Candidate] = []
@@ -834,17 +853,20 @@ def replay(path: Path) -> Json:
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise BuildOrNotError("Invalid or incomplete run. Use a full saved run, not a --history summary.") from exc
 
-    return {"idea": state["idea"], "search_status": status, "verdict": v.verdict, "strength": v.strength,
+    return {"idea": state["idea"], "search_status": status, "evidence": evidence,
+            "verdict": v.verdict, "strength": v.strength,
             "composite": v.composite, "dealbreakers": v.dealbreakers, "held_back": v.held_back,
             "reasons_for": v.reasons_for, "reasons_against": v.reasons_against}
 
 
-def print_replay(path: Path, as_json: bool) -> None:
-    result = replay(path)
+def print_replay(path: Path, as_json: bool, *, what_if: bool = False) -> None:
+    result = replay(path, what_if=what_if)
     if as_json:
         print(json.dumps(result, indent=2))
         return
-    print(f"Offline replay (current rules, recorded search: {result['search_status']})")
+    label = {"matched": "evidence checksum matched", "unverified": "unverified: no evidence checksum",
+             "what-if": "what-if: unverified inputs"}[result["evidence"]]
+    print(f"Offline replay ({label}; current rules, search: {result['search_status']})")
     print(f"{result['verdict']} ({result['strength']})  score {result['composite']:.2f}")
     print(result["idea"])
     for label, key in (("Deal-breaker", "dealbreakers"), ("Hold", "held_back"),
@@ -874,6 +896,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--history", action="store_true", help="list the last ten saved verdicts offline")
     mode.add_argument("--replay", type=Path, metavar="FILE", help="rescore saved answers offline with current rules")
     mode.add_argument("idea", nargs="?", help="the idea, in a sentence or two")
+    parser.add_argument("--what-if", action="store_true", help="replay intentionally edited evidence (requires --replay)")
     parser.add_argument("--for", dest="for_whom", default="", help="who it's for and the use case")
     parser.add_argument("--builder", default="", help="your skills, time and any audience you already have")
     parser.add_argument("--search", default=None, help="your own prior-art search terms")
@@ -886,15 +909,18 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):  # Windows consoles default to cp1252
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+    if args.what_if and not args.replay:
+        parser.error("--what-if requires --replay")
     if (args.history or args.replay) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
-        parser.error(("--history" if args.history else "--replay") + " can only be combined with --json")
+        parser.error("--history can only be combined with --json" if args.history else
+                     "--replay can only be combined with --json and --what-if")
 
     try:
         if args.history or args.replay:
             if args.history:
                 print_history(args.json)
             else:
-                print_replay(args.replay, args.json)
+                print_replay(args.replay, args.json, what_if=args.what_if)
             sys.stdout.flush()
             return 0
         verdict, record = run(args.idea, args.for_whom, args.builder, args.search)
