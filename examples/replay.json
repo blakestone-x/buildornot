@@ -1,0 +1,28 @@
+{
+  "model": "synthetic-example",
+  "search_status": "complete",
+  "request": {
+    "state": {
+      "idea": "Flag broken links before volunteer editors publish a weekly newsletter.",
+      "prior_art": [
+        {"kind": "GitHub repository", "title": "example/link-check", "description": "Scan newsletter links before sending.", "stars": 30}
+      ]
+    }
+  },
+  "response": {
+    "answers": {
+      "pain": {"score": 3},
+      "frequency": {"score": 3},
+      "audience": {"score": 3},
+      "solved": {"score": 3},
+      "feasible": {"score": 3},
+      "reach": {"score": 3},
+      "deal_no_problem": {"noul": 0.05},
+      "deal_blocked_access": {"noul": 0.05},
+      "deal_against_rules": {"noul": 0.05},
+      "deal_needs_crowd": {"noul": 0.05},
+      "benefit": {"noul": 0.2},
+      "overlap_0": {"noul": 0.9}
+    }
+  }
+}

@@ -594,6 +594,71 @@ class OutputTests(unittest.TestCase):
         self.assertIn("buildornot:", err.getvalue())
 
 
+class ReplayTests(unittest.TestCase):
+    example = Path(__file__).resolve().parents[1] / "examples" / "replay.json"
+
+    def test_example_shows_impact_of_established_alternative(self) -> None:
+        actual = bon.replay(self.example)
+        self.assertEqual((actual["verdict"], actual["composite"]), ("MAYBE", 0.57))
+        self.assertIn("example/link-check", actual["reasons_against"][0])
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        sample["response"]["answers"]["overlap_0"]["noul"] = 0.4
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "what-if.json"
+            path.write_text(json.dumps(sample), encoding="utf-8")
+            changed = bon.replay(path)
+            self.assertEqual((changed["verdict"], changed["composite"]), ("BUILD", 0.65))
+
+    def test_replay_saved_record_ignores_stale_verdict_without_writes_or_requests(self) -> None:
+        hn = bon.Candidate("hn", "Demo", "https://example.org", "", 30)
+        with mock.patch.object(bon, "find_prior_art", return_value=([hn], "partial")), \
+                mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG, overlaps=[0.9])}):
+            v, record = bon.run("An example project for testing offline replay.", search="example")
+        record.update(verdict="BUILD", composite=1, outcome="private outcome")
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(bon, "HOME", Path(home)):
+            path = bon.save_run(record)
+            assert path is not None
+            before = path.read_bytes()
+            out = io.StringIO()
+            with redirect_stdout(out), mock.patch.object(bon, "run") as run, mock.patch.object(bon, "save_run") as save:
+                self.assertEqual(bon.main(["--replay", str(path), "--json"]), 0)
+            run.assert_not_called()
+            save.assert_not_called()
+            self.assertEqual(path.read_bytes(), before)
+            self.assertNotIn("private outcome", out.getvalue())
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["verdict"], "MAYBE")
+            self.assertEqual(result["composite"], v.composite)
+            self.assertEqual(result["held_back"], v.held_back)
+            self.assertIn("30 points", result["reasons_against"][0])
+
+    def test_replay_uses_the_same_bottom_probability_fallback_as_decide(self) -> None:
+        record = json.loads(self.example.read_text(encoding="utf-8"))
+        pain = record["response"]["answers"]["pain"]
+        pain["score"] = 0.2
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "run.json"
+            for probs in (None, {"1": 1.0}):
+                pain["probabilities"] = probs
+                path.write_text(json.dumps(record), encoding="utf-8")
+                self.assertEqual(bon.replay(path)["dealbreakers"], [bon.FLOORS["pain"]])
+            pain["probabilities"] = {"0": 1.5}
+            path.write_text(json.dumps(record), encoding="utf-8")
+            with self.assertRaises(bon.BuildOrNotError):
+                bon.replay(path)
+
+    def test_missing_or_invalid_evidence_never_defaults_to_build(self) -> None:
+        sample = self.example.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "broken.json"
+            for bad in ("{", "{}", sample.replace('"complete"', '"unknown"'),
+                        sample.replace('"overlap_0"', '"missing"'), sample.replace('0.9', 'NaN'),
+                        sample.replace('"stars": 30', '"stars": true')):
+                path.write_text(bad, encoding="utf-8")
+                with self.assertRaises(bon.BuildOrNotError):
+                    bon.replay(path)
+
+
 class StorageTests(unittest.TestCase):
     def test_reads_key_from_home_env_file_with_a_bom(self) -> None:
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {}, clear=False):

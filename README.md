@@ -25,7 +25,17 @@ $ buildornot "A command line tool that converts Markdown files to PDF" --for "de
 
 ## Try it
 
-Python 3.10+, no dependencies. You need a [TypeSafe](https://typesafe.ai) API key.
+Python 3.10+, no dependencies. From a checkout, try the scoring rules **without a key or network**:
+
+```bash
+python buildornot.py --replay examples/replay.json
+```
+
+The [synthetic example](examples/replay.json) scores **MAYBE (0.57)**. An established
+alternative does the same job. In a copy, change `overlap_0.noul` from `0.9` to
+`0.4` and replay it: the 0.08 penalty disappears, giving **BUILD (0.65)**.
+
+To judge a new idea you need a [TypeSafe](https://typesafe.ai) API key.
 
 ```bash
 export TYPESAFE_API_KEY=your-key       # PowerShell: $env:TYPESAFE_API_KEY = "your-key"
@@ -64,6 +74,15 @@ See up to ten recent verdicts without a key, a network call, or a new judgment. 
 the timestamp in their filenames, so editing an older outcome won't move it to the top. JSON output
 includes only the filename, idea text, original verdict, strength and composite score. It still
 contains your ideas. Invalid run files are skipped with a warning on stderr.
+
+To rescore a run, pass its full path to `buildornot --replay FILE` (optionally
+`--json`). Unlike history, replay applies the **current** decision rules to
+the original answers, alternatives and search status. It never searches again,
+calls Jev, saves a run or changes your outcome. Use a full run file, not
+a history summary. Older files without `search_status`, `request.state` (idea
+and prior art) or the required `response.answers` cannot be replayed.
+The result includes your idea and reasons, but not raw responses or links:
+the stored alternatives omit URLs.
 
 ## Reading the verdict
 

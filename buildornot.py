@@ -783,6 +783,72 @@ def recent_runs() -> tuple[list[Json], int]:
     return rows, skipped
 
 
+def replay(path: Path) -> Json:
+    """Recompute the decision from recorded evidence, not the saved verdict."""
+    def number(value: Any, high: int = 1) -> None:
+        if type(value) not in (int, float) or not 0 <= value <= high:
+            raise ValueError
+
+    try:
+        record = json.loads(path.read_text(encoding="utf-8-sig"))
+        status: SearchStatus = record["search_status"]
+        state = record["request"]["state"]
+        answers = record["response"]["answers"]
+        if (status not in ("complete", "partial", "failed", "not run")
+                or not isinstance(state["idea"], str) or not isinstance(state["prior_art"], list)
+                or not isinstance(answers, dict)):
+            raise ValueError
+
+        # for_jev() stores the source and traction, but not the URL.
+        candidates: list[Candidate] = []
+        for item in state["prior_art"]:
+            if item["kind"] == "GitHub repository":
+                source, traction = "github", item["stars"]
+            elif item["kind"] == "Hacker News post":
+                source, traction = "hn", item["points"]
+            else:
+                raise ValueError
+            if not isinstance(item["title"], str) or type(traction) is not int or traction < 0:
+                raise ValueError
+            candidates.append(Candidate(source, item["title"], "", "", traction))
+
+        # Reject incomplete inputs rather than silently dropping a penalty or a hold.
+        overlaps = {f"overlap_{i}" for i in range(len(candidates))}
+        if overlaps != {k for k in answers if k.startswith("overlap_")}:
+            raise ValueError
+        for key in overlaps | {"benefit"} | {f"deal_{k}" for k in DEALBREAKERS}:
+            number(answers[key]["noul"])
+        for key, spec in SCORES.items():
+            answer = answers[key]
+            number(answer["score"], len(spec["criteria"]) - 1)
+            probs = answer.get("probabilities")
+            if isinstance(probs, dict) and "0" in probs:
+                number(probs["0"])
+        v = decide(answers, candidates, status)
+    except OSError as exc:
+        raise BuildOrNotError(f"Cannot read replay file: {exc.strerror}") from exc
+    except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
+        raise BuildOrNotError("Invalid or incomplete run. Use a full saved run, not a --history summary.") from exc
+
+    return {"idea": state["idea"], "search_status": status, "verdict": v.verdict, "strength": v.strength,
+            "composite": v.composite, "dealbreakers": v.dealbreakers, "held_back": v.held_back,
+            "reasons_for": v.reasons_for, "reasons_against": v.reasons_against}
+
+
+def print_replay(path: Path, as_json: bool) -> None:
+    result = replay(path)
+    if as_json:
+        print(json.dumps(result, indent=2))
+        return
+    print(f"Offline replay (current rules, recorded search: {result['search_status']})")
+    print(f"{result['verdict']} ({result['strength']})  score {result['composite']:.2f}")
+    print(result["idea"])
+    for label, key in (("Deal-breaker", "dealbreakers"), ("Hold", "held_back"),
+                       ("For", "reasons_for"), ("Against", "reasons_against")):
+        for reason in result[key]:
+            print(f"  {label}: {reason}")
+
+
 def print_history(as_json: bool) -> None:
     rows, skipped = recent_runs()
     if skipped:
@@ -802,6 +868,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="buildornot", description="Should you build this side project?")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--history", action="store_true", help="list the last ten saved verdicts offline")
+    mode.add_argument("--replay", type=Path, metavar="FILE", help="rescore saved answers offline with current rules")
     mode.add_argument("idea", nargs="?", help="the idea, in a sentence or two")
     parser.add_argument("--for", dest="for_whom", default="", help="who it's for and the use case")
     parser.add_argument("--builder", default="", help="your skills, time and any audience you already have")
@@ -815,12 +882,15 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):  # Windows consoles default to cp1252
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    if args.history and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
-        parser.error("--history can only be combined with --json")
+    if (args.history or args.replay) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
+        parser.error(("--history" if args.history else "--replay") + " can only be combined with --json")
 
     try:
-        if args.history:
-            print_history(args.json)
+        if args.history or args.replay:
+            if args.history:
+                print_history(args.json)
+            else:
+                print_replay(args.replay, args.json)
             sys.stdout.flush()
             return 0
         verdict, record = run(args.idea, args.for_whom, args.builder, args.search)
