@@ -246,6 +246,28 @@ class SearchTermTests(unittest.TestCase):
         self.assertTrue(queries[0])
         self.assertIsNone(raw)
 
+    def test_invalid_term_ratings_fall_back_instead_of_steering_the_query(self) -> None:
+        idea = "Convert markdown notes into printable PDF booklets"
+        terms = bon.candidate_terms(idea)
+        for bad in (-0.01, 1.01, True, "1.0", "NaN", float("nan"), float("inf"), 10 ** 400):
+            fake = {"answers": {f"term_{n}": {"noul": bad if n == 0 else 0.05} for n in range(len(terms))}}
+            notes: list[str] = []
+            with self.subTest(bad=bad), mock.patch.object(bon, "ask_jev", return_value=fake):
+                queries, raw = bon.pick_search_terms(idea, "", notes)
+                self.assertEqual(queries, ["markdown notes printable"])
+                self.assertIsNone(raw)
+                self.assertIn("plain keywords", notes[0])
+                self.assertIn("term_0.noul", notes[0])
+
+    def test_term_ratings_accept_zero_and_one(self) -> None:
+        idea = "Convert markdown notes into printable PDF booklets"
+        terms = bon.candidate_terms(idea)
+        fake = {"answers": {f"term_{n}": {"noul": int(t == "pdf")} for n, t in enumerate(terms)}}
+        with mock.patch.object(bon, "ask_jev", return_value=fake):
+            queries, raw = bon.pick_search_terms(idea, "", [])
+        self.assertEqual(queries, ["pdf"])
+        self.assertIs(raw, fake)
+
     def test_idea_of_common_words_still_gets_searched(self) -> None:
         idea = "An app that helps people track things they want to build"
         self.assertEqual(bon.candidate_terms(idea), [])

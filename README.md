@@ -111,7 +111,7 @@ The weights and thresholds are hand-set. They aren't yet fit to real outcomes, s
 
 ## How it works
 
-1. **Pick search terms.** Code lists the words and word pairs in your idea; Jev rates which ones would find projects doing the same job; code searches with the best two.
+1. **Pick search terms.** Code lists the words and word pairs in your idea; Jev rates which ones would find projects doing the same job; code searches with the best two. If a rating is missing or isn’t a number between 0 and 1, BuildOrNot uses plain keywords and notes the fallback.
 2. **Find prior art** on GitHub (public repo names and descriptions) and Hacker News.
 3. **Ask Jev.** One request with narrow questions answered in parallel: six 5-level Scores (pain, frequency, audience, already solved, feasibility, reach), the deal-breaker checks, whether you gave a reason to build despite existing tools, and one same-job check per prior-art result. Text from your idea and from search results is passed as material to judge, never as instructions.
 4. **Code makes the call** from those answers. Every weight and threshold sits near the top of `buildornot.py`.

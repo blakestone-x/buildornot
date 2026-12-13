@@ -311,6 +311,13 @@ def fallback_terms(idea: str) -> list[str]:
     return [" ".join(sorted(words, key=len, reverse=True)[:3])] if words else []
 
 
+def bounded_number(field: str, value: Any, high: int = 1) -> float:
+    """Check Jev numbers before conversion so strings, bools and oversized integers cannot rank terms."""
+    if type(value) not in (int, float) or not 0 <= value <= high:
+        raise ValueError(f"{field} must be a number from 0 to {high}")
+    return float(value)
+
+
 def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[str], Json | None]:
     """Select, don't generate: Jev rates each candidate term, code builds the queries."""
     terms = candidate_terms(idea)
@@ -329,7 +336,8 @@ def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[
     }
     try:
         response = ask_jev({"idea": idea, "for_whom": for_whom or "not stated", "note": DATA_NOTE}, questions)
-        odds = {t: float(response["answers"][f"term_{n}"]["noul"]) for n, t in enumerate(terms)}
+        odds = {t: bounded_number(f"term_{n}.noul", response["answers"][f"term_{n}"]["noul"])
+                for n, t in enumerate(terms)}
     except (BuildOrNotError, KeyError, TypeError, ValueError) as exc:
         notes.append(f"picking search terms failed, used plain keywords ({exc})")
         return [" ".join(keywords(idea)[:3]) or " ".join(terms[:2])], None
@@ -516,21 +524,17 @@ def strength_of(margin: float) -> Literal["clear", "leaning", "close call"]:
 
 def validate_answers(answers: Json, candidate_count: int) -> None:
     """Require the same decision inputs for a new judgment and an offline replay."""
-    def number(field: str, value: Any, high: int = 1) -> None:
-        if type(value) not in (int, float) or not 0 <= value <= high:
-            raise ValueError(f"{field} must be a number from 0 to {high}")
-
     overlaps = {f"overlap_{i}" for i in range(candidate_count)}
     if overlaps != {k for k in answers if k.startswith("overlap_")}:
         raise ValueError("overlap answers do not match the prior art")
     for key in ["benefit", *(f"deal_{k}" for k in DEALBREAKERS), *sorted(overlaps)]:
-        number(f"{key}.noul", answers[key]["noul"])
+        bounded_number(f"{key}.noul", answers[key]["noul"])
     for key, spec in SCORES.items():
         answer = answers[key]
-        number(f"{key}.score", answer["score"], len(spec["criteria"]) - 1)
+        bounded_number(f"{key}.score", answer["score"], len(spec["criteria"]) - 1)
         probs = answer.get("probabilities")
         if isinstance(probs, dict) and "0" in probs:
-            number(f"{key}.probabilities[0]", probs["0"])
+            bounded_number(f"{key}.probabilities[0]", probs["0"])
 
 
 def decide(answers: Json, candidates: list[Candidate], search_status: SearchStatus = "complete") -> Verdict:
