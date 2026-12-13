@@ -348,7 +348,7 @@ def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[
 
 
 class IncompleteResults(list[Candidate]):
-    """Usable matches from an explicitly incomplete search, even if the list is empty."""
+    """Usable matches from an incomplete search, even if the list is empty."""
 
 
 def search_github(query: str, limit: int) -> list[Candidate]:
@@ -363,14 +363,25 @@ def search_github(query: str, limit: int) -> list[Candidate]:
     items = response.get("items")
     if not isinstance(items, list):
         raise HttpError(0, "expected an 'items' list in the search response")
-    matches = [
-        Candidate("github", str(i.get("full_name") or ""), str(i.get("html_url") or ""),
-                  str(i.get("description") or ""), int(i.get("stargazers_count") or 0),
-                  str(i.get("pushed_at") or "")[:10])
-        for i in items
-        if isinstance(i, dict) and not i.get("private") and i.get("html_url")
-    ]
-    return IncompleteResults(matches) if response.get("incomplete_results") is True else matches
+    matches: list[Candidate] = []
+    incomplete = response.get("incomplete_results") is True
+    for item in items:
+        if not isinstance(item, dict):
+            incomplete = True
+            continue
+        if item.get("private"):
+            continue
+        title, url, stars = item.get("full_name"), item.get("html_url"), item.get("stargazers_count")
+        if stars is None:
+            incomplete = True  # Keep the match without treating missing traction as verified.
+            stars = 0
+        if not (isinstance(title, str) and title.strip() and isinstance(url, str) and url.strip()
+                and type(stars) is int and stars >= 0):
+            incomplete = True
+            continue
+        matches.append(Candidate("github", title, url, str(item.get("description") or ""), stars,
+                                 str(item.get("pushed_at") or "")[:10]))
+    return IncompleteResults(matches) if incomplete else matches
 
 
 def search_hn(query: str, limit: int) -> list[Candidate]:
@@ -380,12 +391,23 @@ def search_hn(query: str, limit: int) -> list[Candidate]:
     hits = request_json(url, retries=1).get("hits")
     if not isinstance(hits, list):
         raise HttpError(0, "expected a 'hits' list in the search response")
-    return [
-        Candidate("hn", str(h["title"]), str(h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID')}"),
-                  str(h.get("story_text") or ""), int(h.get("points") or 0), str(h.get("created_at") or "")[:10])
-        for h in hits
-        if isinstance(h, dict) and h.get("title")
-    ]
+    matches: list[Candidate] = []
+    incomplete = False
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        title, url, points = hit.get("title"), hit.get("url"), hit.get("points")
+        if not url and re.fullmatch(r"[0-9]+", str(hit.get("objectID"))):
+            url = f"https://news.ycombinator.com/item?id={hit['objectID']}"
+        if points is None:
+            incomplete = True
+            points = 0
+        if not (isinstance(title, str) and title.strip() and isinstance(url, str) and url.strip()
+                and type(points) is int and points >= 0):
+            continue
+        matches.append(Candidate("hn", title, url, str(hit.get("story_text") or ""), points,
+                                 str(hit.get("created_at") or "")[:10]))
+    return IncompleteResults(matches) if incomplete or len(matches) != len(hits) else matches
 
 
 SearchStatus = Literal["complete", "partial", "failed", "not run"]
@@ -408,7 +430,7 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
                 if isinstance(matches, IncompleteResults) and not incomplete:
                     # Keep the matches and continue with later queries, unlike a source outage.
                     incomplete = True
-                    notes.append(f"{name} reported incomplete results; some matches may be missing")
+                    notes.append(f"{name} results were incomplete or malformed; some matches may be missing")
                 for c in matches:
                     found.setdefault(c.url, c)
                 checked.add(name)

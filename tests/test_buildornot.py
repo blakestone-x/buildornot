@@ -585,6 +585,8 @@ class OutputTests(unittest.TestCase):
     def test_cli_only_valid_empty_search_lists_allow_a_clear_build(self) -> None:
         for github, hn, status in (
             ({"items": []}, {"hits": []}, "complete"),
+            ({"items": [None, {"full_name": "no/url"}]}, {"hits": []}, "partial"),
+            ({"items": []}, {"hits": [False, {"title": "no locator"}]}, "partial"),
             ({}, {"hits": []}, "partial"),
             ({"items": []}, {}, "partial"),
             ({"items": None}, {"hits": []}, "partial"),
@@ -604,6 +606,35 @@ class OutputTests(unittest.TestCase):
                 self.assertEqual(record["verdict"], "BUILD" if status == "complete" else "MAYBE")
                 if status != "complete":
                     self.assertIn("not evidence", record["request"]["state"]["search"]["status"])
+
+    def test_missing_traction_keeps_matches_without_claiming_complete_coverage(self) -> None:
+        repo_hit = {"full_name": "o/repo", "html_url": "https://example.org/repo", "stargazers_count": None}
+        for github, hn in (([repo_hit], []), ([], [{"title": "Story", "objectID": "42"}])):
+            with mock.patch.object(bon, "request_json", side_effect=[{"items": github}, {"hits": hn}]):
+                matches, status = bon.find_prior_art(["query"], [])
+                self.assertEqual(status, "partial")
+                self.assertEqual(len(matches), 1)
+
+    def test_malformed_hits_preserve_valid_neighbors_and_block_build(self) -> None:
+        good = {"full_name": "o/kept", "html_url": "https://example.org/kept", "stargazers_count": 5}
+        story = {"title": "Kept story", "objectID": "42", "points": 10}
+        for bad in ("invalid", -1, True, 3.5, {}, []):
+            for github, hn in (
+                ([dict(good, stargazers_count=bad), good], [story]),
+                ([good], [story, dict(story, points=bad)]),
+            ):
+                stdout = io.StringIO()
+                with self.subTest(github=github, hn=hn), redirect_stdout(stdout), redirect_stderr(io.StringIO()), \
+                        mock.patch.object(bon, "request_json", side_effect=[{"items": github}, {"hits": hn}]), \
+                        mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG, overlaps=[0, 0])}):
+                    self.assertEqual(bon.main(["Convert Markdown notes to PDF", "--search", "pdf",
+                                               "--no-save", "--json"]), 0)
+                    record = json.loads(stdout.getvalue())
+                    self.assertEqual(record["search_status"], "partial")
+                    self.assertEqual(record["verdict"], "MAYBE")
+                    art = record["request"]["state"]["prior_art"]
+                    self.assertEqual([item["title"] for item in art], ["o/kept", "Kept story"])
+                    self.assertEqual((art[0]["stars"], art[1]["points"]), (5, 10))
 
     def test_cli_incomplete_github_holds_back_an_otherwise_clear_build(self) -> None:
         for incomplete, status, verdict in ((True, "partial", "MAYBE"), (False, "complete", "BUILD")):
