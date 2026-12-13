@@ -68,6 +68,33 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(rows[-1]["idea"], "Example 2")
         self.assertEqual(sorted(self.runs.iterdir()), before)
 
+    def test_filter_applies_to_idea_only_before_limit(self):
+        self.runs.mkdir()
+        for day in range(1, 23):
+            idea = f"Straße [A] map {day}" if day <= 11 else f"Other idea {day}"
+            record = {"request": {"state": {"idea": idea, "builder": "Straße [A]"}},
+                      "verdict": "MAYBE", "strength": "held back", "composite": 0.73}
+            (self.runs / f"202601{day:02d}-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+        (self.runs / "20260123-120000-1234abcd.json").write_text("{", encoding="utf-8")
+        status, output, errors = self.history("--filter", "  STRASSE [a] ", "--json")
+        self.assertEqual(status, 0)
+        self.assertIn("Skipped 1", errors)
+        self.assertEqual([r["idea"] for r in json.loads(output)],
+                         [f"Straße [A] map {day}" for day in range(11, 1, -1)])
+        self.assertIn("Straße [A] map 11", self.history("--filter", "[a]")[1])
+
+    def test_filter_no_matches(self):
+        self.assertEqual(self.history("--filter", "missing"), (0, "No matching saved runs.\n", ""))
+        self.assertEqual(json.loads(self.history("--filter", "missing", "--json")[1]), [])
+        self.assertFalse(self.runs.exists())
+
+    def test_filter_requires_history_and_nonblank_text(self):
+        for args in (["--history", "--filter", "  "], ["--replay", "run.json", "--filter", "map"],
+                     ["An otherwise valid idea", "--filter", "map"]):
+            with self.subTest(args=args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                bon.main(args)
+            self.assertEqual(error.exception.code, 2)
+
     def test_history_rejects_live_options(self):
         for args in (("a full sentence idea",), ("--builder", "developer"), ("--md",)):
             with self.subTest(args=args), self.assertRaises(SystemExit) as error:

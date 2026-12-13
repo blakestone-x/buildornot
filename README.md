@@ -71,12 +71,17 @@ A run costs a few thousand Jev input tokens, well under a cent. Each run makes u
 ```bash
 buildornot --history
 buildornot --history --json
+buildornot --history --filter "meal planner"
 ```
 
 See up to ten recent verdicts without a key, a network call, or a new judgment. Runs are sorted by
 the timestamp in their filenames, so editing an older outcome won't move it to the top. JSON output
 includes only the filename, idea text, original verdict, strength and composite score. It still
 contains your ideas. Invalid run files are skipped with a warning on stderr.
+
+To find an older idea, use `--filter TEXT` with `--history` (optionally `--json`). It returns the ten
+newest matches, even if none appear in the unfiltered list. It looks for a literal, case-insensitive
+substring in the idea only, not the builder profile, answers or outcome.
 
 To rescore a run, pass its full path to `buildornot --replay FILE` (optionally
 `--json`). Unlike history, replay applies the **current** decision rules to

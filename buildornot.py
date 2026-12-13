@@ -806,8 +806,9 @@ def save_run(record: Json) -> Path | None:
         return None  # saving is a convenience; never fail the verdict over it
 
 
-def recent_runs() -> tuple[list[Json], int]:
-    """Read at most ten valid saved summaries, without rescoring or using file modification times."""
+def recent_runs(idea_filter: str = "") -> tuple[list[Json], int]:
+    """Return the ten newest matching summaries without rescoring or relying on modification times."""
+    needle = idea_filter.casefold()
     runs = HOME / "runs"
     files: list[tuple[str, int, Path]] = []
     try:
@@ -836,6 +837,8 @@ def recent_runs() -> tuple[list[Json], int]:
                 raise ValueError
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             skipped += 1
+            continue
+        if needle and needle not in idea.casefold():
             continue
         rows.append({"file": path.name, "idea": idea, "verdict": verdict, "strength": strength, "composite": score})
         if len(rows) == 10:
@@ -906,12 +909,14 @@ def print_replay(path: Path, as_json: bool, *, what_if: bool = False) -> None:
             print(f"  {label}: {reason}")
 
 
-def print_history(as_json: bool) -> None:
-    rows, skipped = recent_runs()
+def print_history(as_json: bool, idea_filter: str = "") -> None:
+    rows, skipped = recent_runs(idea_filter)
     if skipped:
         print(f"buildornot: Skipped {skipped} unreadable or invalid saved run(s).", file=sys.stderr)
     if as_json:
         print(json.dumps(rows, indent=2))
+    elif not rows and idea_filter:
+        print("No matching saved runs.")
     elif not rows:
         print("No readable saved runs." if skipped else "No saved runs.")
     else:
@@ -927,6 +932,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--history", action="store_true", help="list the last ten saved verdicts offline")
     mode.add_argument("--replay", type=Path, metavar="FILE", help="rescore saved answers offline with current rules")
     mode.add_argument("idea", nargs="?", help="the idea, in a sentence or two")
+    parser.add_argument("--filter", dest="idea_filter", metavar="TEXT", type=str.strip,
+                        help="match saved idea text case-insensitively before limiting to ten (requires --history)")
     parser.add_argument("--what-if", action="store_true", help="replay intentionally edited evidence (requires --replay)")
     parser.add_argument("--for", dest="for_whom", default="", help="who it's for and the use case")
     parser.add_argument("--builder", default="", help="your skills, time and any audience you already have")
@@ -940,16 +947,21 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):  # Windows consoles default to cp1252
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+    if args.idea_filter is not None:
+        if not args.history:
+            parser.error("--filter requires --history")
+        if not args.idea_filter:
+            parser.error("--filter requires nonblank text")
     if args.what_if and not args.replay:
         parser.error("--what-if requires --replay")
     if (args.history or args.replay) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
-        parser.error("--history can only be combined with --json" if args.history else
+        parser.error("--history can only be combined with --filter and --json" if args.history else
                      "--replay can only be combined with --json and --what-if")
 
     try:
         if args.history or args.replay:
             if args.history:
-                print_history(args.json)
+                print_history(args.json, args.idea_filter or "")
             else:
                 print_replay(args.replay, args.json, what_if=args.what_if)
             sys.stdout.flush()
