@@ -956,6 +956,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         verdict, record = run(args.idea, args.for_whom, args.builder, args.search)
         saved = None if args.no_save else save_run(record)
+        if not args.no_save and saved is None:
+            print("buildornot: Could not save this run. Check free space and write access, "
+                  "or set BUILDORNOT_HOME to a writable directory.", file=sys.stderr)
         if args.json:
             print(json.dumps(record, indent=2))
         elif args.md:

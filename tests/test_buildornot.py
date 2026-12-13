@@ -673,6 +673,30 @@ class OutputTests(unittest.TestCase):
                 if incomplete:
                     self.assertIn("missing results", record["request"]["state"]["search"]["status"])
 
+    def test_failed_save_warns_without_changing_output_or_overwriting_files(self) -> None:
+        verdict = bon.decide(answers(), [])
+        record = {**self.record(), "verdict": verdict.verdict}
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(bon, "HOME", Path(home)), \
+                mock.patch.object(bon, "run", return_value=(verdict, record)):
+            blocked = Path(home) / "runs"
+            blocked.write_text("existing file", encoding="utf-8")
+            for flags in ([], ["--json"], ["--md"]):
+                args = ["An idea long enough to judge", *flags]
+                normal, warning = io.StringIO(), io.StringIO()
+                with self.subTest(flags=flags), redirect_stdout(normal), redirect_stderr(warning):
+                    self.assertEqual(bon.main(args), 0)
+                    self.assertIn("Could not save", warning.getvalue())
+                    self.assertIn("BUILDORNOT_HOME", warning.getvalue())
+                    self.assertNotIn(home, warning.getvalue())
+                    self.assertEqual(blocked.read_text(encoding="utf-8"), "existing file")
+                    if flags == ["--json"]:
+                        self.assertEqual(json.loads(normal.getvalue()), record)
+                opted_out, quiet = io.StringIO(), io.StringIO()
+                with redirect_stdout(opted_out), redirect_stderr(quiet):
+                    self.assertEqual(bon.main([*args, "--no-save"]), 0)
+                self.assertEqual(quiet.getvalue(), "")
+                self.assertEqual(normal.getvalue(), opted_out.getvalue())
+
     def test_closed_pipe_does_not_crash(self) -> None:
         class ClosedPipe(io.StringIO):
             def write(self, s: str) -> int:

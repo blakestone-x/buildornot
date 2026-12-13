@@ -62,7 +62,9 @@ A verdict on a one-line idea with no context is mostly a verdict on the wording.
 | `--search` | Your own prior-art search terms, when the automatic ones miss. |
 | `--no-save` | Don't save the run. |
 
-Each run is saved as a new file in `~/.buildornot/runs/` (set `BUILDORNOT_HOME` to move it), including your idea text. A run costs a few thousand Jev input tokens, well under a cent. Each run makes up to two GitHub searches, and unauthenticated GitHub search allows 10 a minute, so set `GITHUB_TOKEN` if you run it a lot. Only public repositories are searched either way.
+Each run is saved as a new file in `~/.buildornot/runs/` (set `BUILDORNOT_HOME` to move it), including your idea text. If saving fails, the verdict still prints and the command exits successfully, but a warning on stderr tells you the run wasn’t saved. Use `--json` and keep stdout if you need a separate replayable copy.
+
+A run costs a few thousand Jev input tokens, well under a cent. Each run makes up to two GitHub searches, and unauthenticated GitHub search allows 10 a minute, so set `GITHUB_TOKEN` if you run it a lot. Only public repositories are searched either way.
 
 ## Revisit saved ideas offline
 
