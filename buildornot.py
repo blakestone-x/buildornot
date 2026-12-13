@@ -30,6 +30,7 @@ MODEL = os.environ.get("TYPESAFE_MODEL", "jev-latest")
 HOME = Path(os.environ.get("BUILDORNOT_HOME") or Path.home() / ".buildornot")
 USER_AGENT = f"buildornot/{__version__}"
 MAX_IDEA_CHARS = 2000
+MAX_REPLAY_STDIN_BYTES = 16 * 1024 * 1024
 
 Json = dict[str, Any]
 VerdictName = Literal["BUILD", "MAYBE", "DON'T BUILD"]
@@ -846,10 +847,26 @@ def recent_runs(idea_filter: str = "") -> tuple[list[Json], int]:
     return rows, skipped
 
 
-def replay(path: Path, *, what_if: bool = False) -> Json:
+def read_replay_stdin() -> Json:
+    if sys.stdin is None or sys.stdin.isatty():
+        raise BuildOrNotError("Pipe a full saved run to --replay - or specify a file.")
+    # Read UTF-8 irrespective of the shell's default encoding. Allow text-only streams too.
+    data = getattr(sys.stdin, "buffer", sys.stdin).read(MAX_REPLAY_STDIN_BYTES + 1)
+    try:
+        raw = data.encode("utf-8") if isinstance(data, str) else data
+        if len(raw) > MAX_REPLAY_STDIN_BYTES:
+            raise BuildOrNotError("Standard input exceeds 16 MiB. Use --replay FILE instead.")
+        return json.loads(raw.decode("utf-8-sig"))
+    except UnicodeError as exc:
+        raise BuildOrNotError("Standard input must be a UTF-8 JSON run.") from exc
+    except json.JSONDecodeError as exc:
+        raise BuildOrNotError("Pipe exactly one full JSON run to --replay -.") from exc
+
+
+def replay(path: Path | None, *, what_if: bool = False) -> Json:
     """Recompute the decision from recorded evidence, not the saved verdict."""
     try:
-        record = json.loads(path.read_text(encoding="utf-8-sig"))
+        record = read_replay_stdin() if path is None else json.loads(path.read_text(encoding="utf-8-sig"))
         status: SearchStatus = record["search_status"]
         state = record["request"]["state"]
         answers = record["response"]["answers"]
@@ -883,7 +900,8 @@ def replay(path: Path, *, what_if: bool = False) -> Json:
         validate_answers(answers, len(candidates))
         v = decide(answers, candidates, status)
     except OSError as exc:
-        raise BuildOrNotError(f"Cannot read replay file: {exc.strerror}") from exc
+        source = "standard input" if path is None else "replay file"
+        raise BuildOrNotError(f"Cannot read {source}: {exc.strerror}") from exc
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise BuildOrNotError("Invalid or incomplete run. Use a full saved run, not a --history summary.") from exc
 
@@ -893,7 +911,7 @@ def replay(path: Path, *, what_if: bool = False) -> Json:
             "reasons_for": v.reasons_for, "reasons_against": v.reasons_against}
 
 
-def print_replay(path: Path, as_json: bool, *, what_if: bool = False) -> None:
+def print_replay(path: Path | None, as_json: bool, *, what_if: bool = False) -> None:
     result = replay(path, what_if=what_if)
     if as_json:
         print(json.dumps(result, indent=2))
@@ -930,7 +948,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="buildornot", description="Should you build this side project?")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--history", action="store_true", help="list the last ten saved verdicts offline")
-    mode.add_argument("--replay", type=Path, metavar="FILE", help="rescore saved answers offline with current rules")
+    mode.add_argument("--replay", metavar="FILE", help="rescore saved answers offline with current rules (- for stdin)")
     mode.add_argument("idea", nargs="?", help="the idea, in a sentence or two")
     parser.add_argument("--filter", dest="idea_filter", metavar="TEXT", type=str.strip,
                         help="match saved idea text case-insensitively before limiting to ten (requires --history)")
@@ -947,6 +965,8 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):  # Windows consoles default to cp1252
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+    if args.replay == "":
+        parser.error("--replay requires a file or - for stdin")
     if args.idea_filter is not None:
         if not args.history:
             parser.error("--filter requires --history")
@@ -963,7 +983,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.history:
                 print_history(args.json, args.idea_filter or "")
             else:
-                print_replay(args.replay, args.json, what_if=args.what_if)
+                path = None if args.replay == "-" else Path(args.replay)
+                print_replay(path, args.json, what_if=args.what_if)
             sys.stdout.flush()
             return 0
         verdict, record = run(args.idea, args.for_whom, args.builder, args.search)

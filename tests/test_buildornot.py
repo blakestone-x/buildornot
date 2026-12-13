@@ -725,6 +725,45 @@ class OutputTests(unittest.TestCase):
 class ReplayTests(unittest.TestCase):
     example = Path(__file__).resolve().parents[1] / "examples" / "replay.json"
 
+    def pipe_replay(self, data: bytes, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with (io.TextIOWrapper(io.BytesIO(data), encoding="cp1252") as stream,
+              mock.patch.object(sys, "stdin", stream), redirect_stdout(out), redirect_stderr(err),
+              mock.patch.object(bon, "run") as run, mock.patch.object(bon, "save_run") as save):
+            status = bon.main(["--replay", "-", "--json", *args])
+            run.assert_not_called()
+            save.assert_not_called()
+        return status, out.getvalue(), err.getvalue()
+
+    def test_stdin_replay_preserves_checksums_and_what_if(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        sample["request"]["state"]["idea"] = "Vérifier les liens ✓"
+        sample["evidence_sha256"] = bon.evidence_digest(sample)
+        data = json.dumps(sample, ensure_ascii=False).encode("utf-8-sig")
+        with mock.patch.object(bon, "MAX_REPLAY_STDIN_BYTES", len(data)):
+            status, output, error = self.pipe_replay(data)
+            self.assertEqual((status, error), (0, ""))
+            result = json.loads(output)
+            self.assertEqual((result["idea"], result["evidence"]), ("Vérifier les liens ✓", "matched"))
+            status, output, error = self.pipe_replay(data + b" ")
+            self.assertEqual((status, output), (1, ""))
+            self.assertIn("--replay FILE", error)
+
+        changed = data.replace(b"0.9", b"0.4")
+        status, output, error = self.pipe_replay(changed)
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("checksum mismatch", error)
+        result = json.loads(self.pipe_replay(changed, "--what-if")[1])
+        self.assertEqual((result["evidence"], result["verdict"]), ("what-if", "BUILD"))
+
+    def test_stdin_requires_one_valid_run_even_for_what_if(self) -> None:
+        for data, hint in [(b"", "exactly one"), (b"{}{}", "exactly one"), (b"\xff", "UTF-8"),
+                           (b"[]", "full saved run")]:
+            with self.subTest(data=data):
+                status, output, error = self.pipe_replay(data, "--what-if")
+                self.assertEqual((status, output), (1, ""))
+                self.assertIn(hint, error)
+
     def test_reordered_alternatives_require_explicit_what_if(self) -> None:
         matches = [repo(30, "demo/established"), repo(1, "demo/new")]
         reply = {"model": "synthetic", "answers": answers({"solved": 3}, overlaps=[0.9, 0.1])}

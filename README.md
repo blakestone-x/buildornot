@@ -92,6 +92,17 @@ and prior art) or the required `response.answers` cannot be replayed.
 The result includes your idea and reasons, but not raw responses or links:
 the stored alternatives omit URLs.
 
+Use `--replay -` to read one full UTF-8 JSON run (up to 16 MiB) from standard
+input. For larger runs, use `--replay FILE`. With `jq`, you can change the
+synthetic example’s overlap without saving an edited copy:
+
+```bash
+jq '.response.answers.overlap_0.noul = 0.4' examples/replay.json | buildornot --replay - --what-if
+```
+
+This prints **BUILD (0.65)**. Piped runs get the same checks as files. Use
+`--replay ./-` for a file literally named `-`.
+
 New runs include an evidence checksum. Replay checks the idea, ordered prior
 art, questions, model responses and search details together: moving a match
 would attach its answer to the wrong alternative. A mismatch stops replay.
