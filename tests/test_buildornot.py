@@ -480,6 +480,26 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(record["request"]["state"]["idea"]), bon.MAX_IDEA_CHARS)
         self.assertTrue(any("cut" in n for n in record["notes"]))
 
+    def test_bad_judgments_cannot_issue_or_save_unreplayable_builds(self) -> None:
+        for field, bad in (("deal_blocked_access", {"noul": -0.2}), ("pain", {"score": 5}),
+                           ("feasible", {"score": 3, "probabilities": {"0": 1.1}}),
+                           ("benefit", None), ("benefit", {"noul": True}),
+                           ("overlap_0", {"noul": 0.9}), ("reach", {"score": float("nan")})):
+            reply = answers(STRONG)
+            if bad is None:
+                del reply[field]
+            else:
+                reply[field] = bad
+            with self.subTest(field=field, bad=bad), \
+                    mock.patch.object(bon, "ask_jev", return_value={"answers": reply}), \
+                    mock.patch.object(bon, "find_prior_art", return_value=([], "complete")), \
+                    mock.patch.object(bon, "save_run") as save, \
+                    redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(bon.main([self.IDEA, "--search", "x", "--json"]), 1)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("Jev returned an invalid or missing answer", err.getvalue())
+                save.assert_not_called()
+
     def test_missing_answer_is_a_clean_error(self) -> None:
         with mock.patch.object(bon, "ask_jev", return_value={"answers": {}}), \
                 mock.patch.object(bon, "find_prior_art", return_value=([], "complete")):

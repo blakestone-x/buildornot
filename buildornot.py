@@ -492,6 +492,25 @@ def strength_of(margin: float) -> Literal["clear", "leaning", "close call"]:
     return "clear" if margin >= 0.5 else "leaning" if margin >= 0.2 else "close call"
 
 
+def validate_answers(answers: Json, candidate_count: int) -> None:
+    """Require the same decision inputs for a new judgment and an offline replay."""
+    def number(field: str, value: Any, high: int = 1) -> None:
+        if type(value) not in (int, float) or not 0 <= value <= high:
+            raise ValueError(f"{field} must be a number from 0 to {high}")
+
+    overlaps = {f"overlap_{i}" for i in range(candidate_count)}
+    if overlaps != {k for k in answers if k.startswith("overlap_")}:
+        raise ValueError("overlap answers do not match the prior art")
+    for key in ["benefit", *(f"deal_{k}" for k in DEALBREAKERS), *sorted(overlaps)]:
+        number(f"{key}.noul", answers[key]["noul"])
+    for key, spec in SCORES.items():
+        answer = answers[key]
+        number(f"{key}.score", answer["score"], len(spec["criteria"]) - 1)
+        probs = answer.get("probabilities")
+        if isinstance(probs, dict) and "0" in probs:
+            number(f"{key}.probabilities[0]", probs["0"])
+
+
 def decide(answers: Json, candidates: list[Candidate], search_status: SearchStatus = "complete") -> Verdict:
     dims: Json = {}
     for key, spec in SCORES.items():
@@ -716,9 +735,10 @@ def run(idea: str, for_whom: str = "", builder: str = "", search: str | None = N
     progress("asking Jev...")
     response = ask_jev(state, questions)
     try:
+        validate_answers(response["answers"], len(candidates))
         verdict = decide(response["answers"], candidates, status)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise BuildOrNotError(f"Jev's response was missing an expected answer ({exc}).") from exc
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise BuildOrNotError(f"Jev returned an invalid or missing answer ({exc}).") from exc
     record: Json = {
         "version": __version__, "model": response.get("model"), "queries": queries, "search_status": status,
         "notes": notes, "request": {"state": state, "questions": questions}, "response": response,
@@ -799,10 +819,6 @@ def recent_runs() -> tuple[list[Json], int]:
 
 def replay(path: Path, *, what_if: bool = False) -> Json:
     """Recompute the decision from recorded evidence, not the saved verdict."""
-    def number(value: Any, high: int = 1) -> None:
-        if type(value) not in (int, float) or not 0 <= value <= high:
-            raise ValueError
-
     try:
         record = json.loads(path.read_text(encoding="utf-8-sig"))
         status: SearchStatus = record["search_status"]
@@ -835,18 +851,7 @@ def replay(path: Path, *, what_if: bool = False) -> Json:
                 raise ValueError
             candidates.append(Candidate(source, item["title"], "", "", traction))
 
-        # Reject incomplete inputs rather than silently dropping a penalty or a hold.
-        overlaps = {f"overlap_{i}" for i in range(len(candidates))}
-        if overlaps != {k for k in answers if k.startswith("overlap_")}:
-            raise ValueError
-        for key in overlaps | {"benefit"} | {f"deal_{k}" for k in DEALBREAKERS}:
-            number(answers[key]["noul"])
-        for key, spec in SCORES.items():
-            answer = answers[key]
-            number(answer["score"], len(spec["criteria"]) - 1)
-            probs = answer.get("probabilities")
-            if isinstance(probs, dict) and "0" in probs:
-                number(probs["0"])
+        validate_answers(answers, len(candidates))
         v = decide(answers, candidates, status)
     except OSError as exc:
         raise BuildOrNotError(f"Cannot read replay file: {exc.strerror}") from exc
