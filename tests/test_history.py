@@ -127,6 +127,22 @@ class HistoryTests(unittest.TestCase):
                          [f"Straße [A] map {day}" for day in range(11, 1, -1)])
         self.assertIn("Straße [A] map 11", self.history("--filter", "[a]")[1])
 
+        expanded = self.history("--filter", "map", "--limit", "11", "--json")
+        self.assertEqual([r["idea"] for r in json.loads(expanded[1])],
+                         [f"Straße [A] map {day}" for day in range(11, 0, -1)])
+        latest = self.history("--filter", "map", "--limit", "1")[1]
+        self.assertIn("map 11", latest)
+        self.assertNotIn("map 10", latest)
+
+    def test_limit_requires_history_and_positive_integer(self):
+        for args in (["--history", "--limit", "0"], ["--history", "--limit", "-1"],
+                     ["--history", "--limit", "2.5"], ["--replay", "run.json", "--limit", "1"],
+                     ["An otherwise valid idea", "--limit", "10"]):
+            with self.subTest(args=args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                bon.main(args)
+            self.assertEqual(error.exception.code, 2)
+        self.assertFalse(self.runs.exists())
+
     def test_filter_no_matches(self):
         self.assertEqual(self.history("--filter", "missing"), (0, "No matching saved runs.\n", ""))
         self.assertEqual(json.loads(self.history("--filter", "missing", "--json")[1]), [])

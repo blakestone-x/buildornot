@@ -71,18 +71,20 @@ A run costs a few thousand Jev input tokens, well under a cent. Each run makes u
 ```bash
 buildornot --history
 buildornot --history --json
-buildornot --history --filter "meal planner"
+buildornot --history --filter "meal planner" --limit 1
+buildornot --history --limit 50 --json
 ```
 
-See up to ten recent verdicts without a key, a network call, or a new judgment. Runs are sorted by
+See recent verdicts without a key, a network call, or a new judgment. History shows up to ten by
+default. Use `--limit N` with a positive integer to see fewer or more. Runs are sorted by
 the timestamp in their filenames, so editing an older outcome won't move it to the top. JSON output
 includes only the filename, idea text, original verdict, strength and composite score. It still
 contains your ideas. Invalid run files are skipped with a warning on stderr.
 History skips runs with a mismatched evidence checksum so an edited idea won't inherit the old
 verdict. Outcome edits and older files without a checksum still appear.
 
-To find an older idea, use `--filter TEXT` with `--history` (optionally `--json`). It returns the ten
-newest matches, even if none appear in the unfiltered list. It looks for a literal, case-insensitive
+To find an older idea, use `--filter TEXT` with `--history` (optionally `--json`). The limit applies to
+the newest matches, even if none appear in the unfiltered list. It looks for a literal, case-insensitive
 substring in the idea only, not the builder profile, answers or outcome. Equivalent Unicode spellings
 (such as é typed as one character or as e plus a combining accent) match without stripping accents.
 
