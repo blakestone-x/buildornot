@@ -54,6 +54,22 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("MAYBE (held back)", text)
         self.assertIn("Plan meals for students", text)
 
+    def test_outcome_edit_with_utf8_bom_keeps_original_verdict_visible(self):
+        self.runs.mkdir()
+        record = {"request": {"state": {"idea": "Café map for students"}},
+                  "verdict": "BUILD", "strength": "clear", "composite": 0.92, "outcome": "Published"}
+        path = self.runs / "20260101-120000-1234abcd.json"
+        original = json.dumps(record, ensure_ascii=False).encode("utf-8-sig")
+        path.write_bytes(original)
+        (self.runs / "20260102-120000-1234abcd.json").write_bytes(b"\xef\xbb\xbf{")
+        status, output, errors = self.history("--filter", "CAFÉ", "--json")
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output), [{"file": path.name, "idea": "Café map for students",
+                                              "verdict": "BUILD", "strength": "clear", "composite": 0.92}])
+        self.assertIn("Skipped 1 ", errors)
+        self.assertIn("Café map for students", self.history()[1])
+        self.assertEqual(path.read_bytes(), original)
+
     def test_history_limits_valid_runs_not_files_examined(self):
         self.runs.mkdir()
         for day in range(1, 13):

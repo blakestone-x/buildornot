@@ -832,7 +832,7 @@ def recent_runs(idea_filter: str = "") -> tuple[list[Json], int]:
             if not path.is_file():
                 skipped += 1
                 continue
-            record = json.loads(path.read_text(encoding="utf-8"))
+            record = json.loads(path.read_text(encoding="utf-8-sig"))
             idea = record["request"]["state"]["idea"]
             verdict, strength, score = record["verdict"], record["strength"], record["composite"]
             if not (isinstance(idea, str) and isinstance(strength, str)
