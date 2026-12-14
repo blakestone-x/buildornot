@@ -102,6 +102,14 @@ and prior art) or the required `response.answers` cannot be replayed.
 The result includes your idea and reasons, but not raw responses or links:
 the stored alternatives omit URLs.
 
+Use `buildornot --replay FILE --compare` to see whether the verdict changed
+and by how much the score moved (replay minus saved). With `--json`, the
+extra `comparison` object contains `saved_verdict`, `saved_composite`,
+`verdict_changed` and `score_delta`. The checksum **does not verify** saved
+outputs. For a what-if comparison, edit the answers in a copy, leave the
+saved verdict and score alone, and add `--what-if`. Omit `--compare` for
+evidence-only files like the synthetic example.
+
 Use `--replay -` to read one full UTF-8 JSON run (up to 16 MiB) from standard
 input. For larger runs, use `--replay FILE`. With `jq`, you can change the
 synthetic example’s overlap without saving an edited copy:

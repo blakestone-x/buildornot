@@ -886,7 +886,7 @@ def read_replay_stdin() -> Json:
         raise BuildOrNotError("Pipe exactly one full JSON run to --replay -.") from exc
 
 
-def replay(path: Path | None, *, what_if: bool = False) -> Json:
+def replay(path: Path | None, *, what_if: bool = False, compare: bool = False) -> Json:
     """Recompute the decision from recorded evidence, not the saved verdict."""
     try:
         record = read_replay_stdin() if path is None else json.loads(path.read_text(encoding="utf-8-sig"))
@@ -928,14 +928,27 @@ def replay(path: Path | None, *, what_if: bool = False) -> Json:
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise BuildOrNotError("Invalid or incomplete run. Use a full saved run, not a --history summary.") from exc
 
-    return {"idea": state["idea"], "search_status": status, "evidence": evidence,
-            "verdict": v.verdict, "strength": v.strength,
-            "composite": v.composite, "dealbreakers": v.dealbreakers, "held_back": v.held_back,
-            "reasons_for": v.reasons_for, "reasons_against": v.reasons_against}
+    result: Json = {
+        "idea": state["idea"], "search_status": status, "evidence": evidence,
+        "verdict": v.verdict, "strength": v.strength,
+        "composite": v.composite, "dealbreakers": v.dealbreakers, "held_back": v.held_back,
+        "reasons_for": v.reasons_for, "reasons_against": v.reasons_against,
+    }
+    if compare:
+        # Saved outputs aren't evidence. Never use them to calculate the new decision.
+        saved, score = record.get("verdict"), record.get("composite")
+        if (saved not in HISTORY_VERDICTS.values() or not isinstance(score, (int, float)) or isinstance(score, bool)
+                or not -OVERLAP_PENALTY <= score <= 1):
+            raise BuildOrNotError("Comparison requires a saved verdict and valid composite. "
+                                  "Omit --compare to replay evidence alone.")
+        result["comparison"] = {"saved_verdict": saved, "saved_composite": score,
+                                "verdict_changed": saved != v.verdict,
+                                "score_delta": round(v.composite - score, 2)}
+    return result
 
 
-def print_replay(path: Path | None, as_json: bool, *, what_if: bool = False) -> None:
-    result = replay(path, what_if=what_if)
+def print_replay(path: Path | None, as_json: bool, *, what_if: bool = False, compare: bool = False) -> None:
+    result = replay(path, what_if=what_if, compare=compare)
     if as_json:
         print(json.dumps(result, indent=2))
         return
@@ -943,6 +956,11 @@ def print_replay(path: Path | None, as_json: bool, *, what_if: bool = False) -> 
              "what-if": "what-if: unverified inputs"}[result["evidence"]]
     print(f"Offline replay ({label}; current rules, search: {result['search_status']})")
     print(f"{result['verdict']} ({result['strength']})  score {result['composite']:.2f}")
+    if compare:
+        diff = result["comparison"]
+        change = "changed" if diff["verdict_changed"] else "unchanged"
+        print(f"Saved (unchecked): {diff['saved_verdict']}  score {diff['saved_composite']:.2f}  "
+              f"(verdict {change}, score change {diff['score_delta']:+.2f})")
     print(result["idea"])
     for label, key in (("Deal-breaker", "dealbreakers"), ("Hold", "held_back"),
                        ("For", "reasons_for"), ("Against", "reasons_against")):
@@ -980,6 +998,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="match the original saved verdict before applying the limit (requires --history)")
     parser.add_argument("--limit", type=int, metavar="N",
                         help=f"show up to N matching runs (default: {DEFAULT_HISTORY_LIMIT}; requires --history)")
+    parser.add_argument("--compare", action="store_true",
+                        help="compare with the saved verdict and score (requires --replay)")
     parser.add_argument("--what-if", action="store_true", help="replay intentionally edited evidence (requires --replay)")
     parser.add_argument("--for", dest="for_whom", default="", help="who it's for and the use case")
     parser.add_argument("--builder", default="", help="your skills, time and any audience you already have")
@@ -1007,11 +1027,13 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--limit requires --history")
         if args.limit < 1:
             parser.error("--limit must be a positive integer")
+    if args.compare and not args.replay:
+        parser.error("--compare requires --replay")
     if args.what_if and not args.replay:
         parser.error("--what-if requires --replay")
     if (args.history or args.replay) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
         parser.error("--history can only be combined with --filter, --verdict, --limit and --json" if args.history else
-                     "--replay can only be combined with --json and --what-if")
+                     "--replay can only be combined with --json, --compare and --what-if")
 
     try:
         if args.history or args.replay:
@@ -1020,7 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
                               limit=args.limit or DEFAULT_HISTORY_LIMIT)
             else:
                 path = None if args.replay == "-" else Path(args.replay)
-                print_replay(path, args.json, what_if=args.what_if)
+                print_replay(path, args.json, what_if=args.what_if, compare=args.compare)
             sys.stdout.flush()
             return 0
         verdict, record = run(args.idea, args.for_whom, args.builder, args.search)

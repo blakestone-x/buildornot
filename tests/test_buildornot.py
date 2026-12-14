@@ -758,6 +758,49 @@ class ReplayTests(unittest.TestCase):
             save.assert_not_called()
         return status, out.getvalue(), err.getvalue()
 
+    def test_compare_what_if_against_saved_decision(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        sample.update(verdict="MAYBE", composite=0.57, outcome="private outcome")
+        sample["evidence_sha256"] = bon.evidence_digest(sample)
+        data = json.dumps(sample).encode()
+        original = json.loads(self.pipe_replay(data, "--compare")[1])
+        self.assertEqual(original["evidence"], "matched")
+        self.assertFalse(original["comparison"]["verdict_changed"])
+        self.assertEqual(original["comparison"]["score_delta"], 0)
+        sample["response"]["answers"]["overlap_0"]["noul"] = 0.4
+        data = json.dumps(sample).encode()
+        self.assertIn("checksum mismatch", self.pipe_replay(data, "--compare")[2])
+        status, output, error = self.pipe_replay(data, "--compare", "--what-if")
+        self.assertEqual((status, error), (0, ""))
+        self.assertNotIn("private outcome", output)
+        result = json.loads(output)
+        self.assertEqual((result["verdict"], result["composite"]), ("BUILD", 0.65))
+        self.assertEqual(result["comparison"], {"saved_verdict": "MAYBE", "saved_composite": 0.57,
+                                                "verdict_changed": True, "score_delta": 0.08})
+
+    def test_compare_requires_saved_outputs_only_when_requested(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        for fields in ({}, {"verdict": "OTHER", "composite": 1},
+                       *({"verdict": "BUILD", "composite": v} for v in (True, -1, 2, None, "0.9", float("nan")))):
+            data = json.dumps({**sample, **fields}).encode()
+            status, output, error = self.pipe_replay(data, "--compare")
+            self.assertEqual((status, output), (1, ""))
+            self.assertIn("Omit --compare", error)
+            self.assertNotIn("comparison", json.loads(self.pipe_replay(data)[1]))
+
+    def test_compare_text_and_mode_guard(self) -> None:
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+            bon.main(["--history", "--compare"])
+        self.assertEqual(exc.exception.code, 2)
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        sample.update(verdict="BUILD", composite=0.65)
+        with tempfile.TemporaryDirectory() as home, redirect_stdout(io.StringIO()) as out:
+            path = Path(home) / "run.json"
+            path.write_text(json.dumps(sample), encoding="utf-8")
+            self.assertEqual(bon.main(["--replay", str(path), "--compare"]), 0)
+            self.assertIn("Saved (unchecked): BUILD", out.getvalue())
+            self.assertIn("verdict changed, score change -0.08", out.getvalue())
+
     def test_stdin_replay_preserves_checksums_and_what_if(self) -> None:
         sample = json.loads(self.example.read_text(encoding="utf-8"))
         sample["request"]["state"]["idea"] = "Vérifier les liens ✓"
