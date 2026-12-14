@@ -70,6 +70,21 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("Café map for students", self.history()[1])
         self.assertEqual(path.read_bytes(), original)
 
+    def test_changed_evidence_cannot_inherit_a_verdict(self):
+        self.runs.mkdir()
+        record = {"request": {"state": {"idea": "Original idea"}}, "verdict": "BUILD",
+                  "strength": "clear", "composite": 0.92}
+        record["evidence_sha256"] = bon.evidence_digest(record)
+        record["outcome"] = "Shipped"
+        (self.runs / "20260101-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+        record["request"]["state"]["idea"] = "Unrelated idea"
+        (self.runs / "20260102-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+        status, output, errors = self.history("--json")
+        self.assertEqual(status, 0)
+        self.assertEqual([row["idea"] for row in json.loads(output)], ["Original idea"])
+        self.assertIn("Skipped 1 ", errors)
+        self.assertIn("No matching saved runs.", self.history("--filter", "unrelated")[1])
+
     def test_history_limits_valid_runs_not_files_examined(self):
         self.runs.mkdir()
         for day in range(1, 13):

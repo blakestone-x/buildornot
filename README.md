@@ -78,6 +78,8 @@ See up to ten recent verdicts without a key, a network call, or a new judgment. 
 the timestamp in their filenames, so editing an older outcome won't move it to the top. JSON output
 includes only the filename, idea text, original verdict, strength and composite score. It still
 contains your ideas. Invalid run files are skipped with a warning on stderr.
+History skips runs with a mismatched evidence checksum so an edited idea won't inherit the old
+verdict. Outcome edits and older files without a checksum still appear.
 
 To find an older idea, use `--filter TEXT` with `--history` (optionally `--json`). It returns the ten
 newest matches, even if none appear in the unfiltered list. It looks for a literal, case-insensitive

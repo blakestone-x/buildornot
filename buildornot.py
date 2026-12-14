@@ -833,6 +833,9 @@ def recent_runs(idea_filter: str = "") -> tuple[list[Json], int]:
                 skipped += 1
                 continue
             record = json.loads(path.read_text(encoding="utf-8-sig"))
+            # Don't pair edited evidence with the original decision.
+            if "evidence_sha256" in record and record["evidence_sha256"] != evidence_digest(record):
+                raise ValueError
             idea = record["request"]["state"]["idea"]
             verdict, strength, score = record["verdict"], record["strength"], record["composite"]
             if not (isinstance(idea, str) and isinstance(strength, str)
