@@ -527,6 +527,7 @@ class RunTests(unittest.TestCase):
     def test_bad_judgments_cannot_issue_or_save_unreplayable_builds(self) -> None:
         for field, bad in (("deal_blocked_access", {"noul": -0.2}), ("pain", {"score": 5}),
                            ("feasible", {"score": 3, "probabilities": {"0": 1.1}}),
+                           ("pain", {"score": 2, "probabilities": [0.5, 0, 0, 0, 0.5]}),
                            ("benefit", None), ("benefit", {"noul": True}),
                            ("overlap_0", {"noul": 0.9}), ("reach", {"score": float("nan")})):
             reply = answers(STRONG)
@@ -868,6 +869,23 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(result["composite"], v.composite)
             self.assertEqual(result["held_back"], v.held_back)
             self.assertIn("30 points", result["reasons_against"][0])
+
+    def test_malformed_probability_container_cannot_bypass_pain_floor(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        sample["request"]["state"]["prior_art"] = []
+        reply = answers({**STRONG, "pain": 2})
+        sample["response"]["answers"] = reply
+        # Equal odds of 0 and 4: a middle score, but enough bottom mass to block BUILD.
+        reply["pain"]["probabilities"] = {"0": 0.5, "4": 0.5}
+        status, output, error = self.pipe_replay(json.dumps(sample).encode())
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(json.loads(output)["dealbreakers"], [bon.FLOORS["pain"]])
+        for malformed in ([0.5, 0, 0, 0, 0.5], '{"0":0.5,"4":0.5}', False):
+            with self.subTest(malformed=malformed):
+                reply["pain"]["probabilities"] = malformed
+                status, output, error = self.pipe_replay(json.dumps(sample).encode())
+                self.assertEqual((status, output), (1, ""))
+                self.assertIn("Invalid or incomplete run", error)
 
     def test_replay_uses_the_same_bottom_probability_fallback_as_decide(self) -> None:
         record = json.loads(self.example.read_text(encoding="utf-8"))

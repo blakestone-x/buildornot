@@ -535,6 +535,8 @@ def validate_answers(answers: Json, candidate_count: int) -> None:
         answer = answers[key]
         bounded_number(f"{key}.score", answer["score"], len(spec["criteria"]) - 1)
         probs = answer.get("probabilities")
+        if probs is not None and not isinstance(probs, dict):
+            raise ValueError(f"{key}.probabilities must be an object or null")
         if isinstance(probs, dict) and "0" in probs:
             bounded_number(f"{key}.probabilities[0]", probs["0"])
 
