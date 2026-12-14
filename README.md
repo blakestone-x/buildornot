@@ -59,7 +59,7 @@ A verdict on a one-line idea with no context is mostly a verdict on the wording.
 | `--builder` | Your skills, time and any audience you already have. |
 | `--md` | Markdown for one Discord message. Long reports are marked as shortened; oversized links may appear as titles only. |
 | `--json` | Everything, including every raw Jev answer. |
-| `--search` | Your own prior-art search terms, when the automatic ones miss. |
+| `--search` | Set your own prior-art query. Omit this flag for automatic selection. A blank value stops the run before any requests or saves. |
 | `--no-save` | Don't save the run. |
 
 Each run is saved as a new file in `~/.buildornot/runs/` (set `BUILDORNOT_HOME` to move it), including your idea text. If saving fails, the verdict still prints and the command exits successfully, but a warning on stderr tells you the run wasn’t saved. Use `--json` and keep stdout if you need a separate replayable copy.

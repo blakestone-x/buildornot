@@ -483,6 +483,28 @@ class RunTests(unittest.TestCase):
         self.assertEqual(jev.call_count, 1)
         self.assertEqual(record["queries"], ["replay cache"])
 
+    def test_blank_search_stops_before_requests_or_saves(self) -> None:
+        for search in ("", "  ", "\t\n", "\u00a0\u2003"):
+            out, err = io.StringIO(), io.StringIO()
+            with (self.subTest(search=search), redirect_stdout(out), redirect_stderr(err),
+                  mock.patch.object(bon, "pick_search_terms") as pick,
+                  mock.patch.object(bon, "find_prior_art") as find,
+                  mock.patch.object(bon, "ask_jev") as jev,
+                  mock.patch.object(bon, "save_run") as save):
+                self.assertEqual(bon.main([self.IDEA, "--search", search, "--json"]), 1)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("Omit --search", err.getvalue())
+                for operation in (pick, find, jev, save):
+                    operation.assert_not_called()
+
+    def test_explicit_query_trims_only_outer_whitespace(self) -> None:
+        with (mock.patch.object(bon, "ask_jev", return_value={"answers": answers()}) as jev,
+              mock.patch.object(bon, "find_prior_art", return_value=([], "complete")) as find):
+            _, record = bon.run(self.IDEA, search='  "replay  cache"  ')
+        self.assertEqual(jev.call_count, 1)
+        self.assertEqual(find.call_args.args[0], ['"replay  cache"'])
+        self.assertEqual(record["queries"], ['"replay  cache"'])
+
     def test_no_search_terms_is_reported_and_blocks_build(self) -> None:
         with mock.patch.object(bon, "pick_search_terms", return_value=([], None)), \
                 mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG)}):

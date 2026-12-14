@@ -748,7 +748,10 @@ def run(idea: str, for_whom: str = "", builder: str = "", search: str | None = N
     notes += assumptions(for_whom, builder)
 
     term_response: Json | None = None
-    if search:
+    if search is not None:
+        search = search.strip()
+        if not search:
+            raise BuildOrNotError("--search needs nonblank terms. Omit --search for automatic selection.")
         queries = [search]
     else:
         progress("picking search terms...")
@@ -955,7 +958,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--what-if", action="store_true", help="replay intentionally edited evidence (requires --replay)")
     parser.add_argument("--for", dest="for_whom", default="", help="who it's for and the use case")
     parser.add_argument("--builder", default="", help="your skills, time and any audience you already have")
-    parser.add_argument("--search", default=None, help="your own prior-art search terms")
+    parser.add_argument("--search", default=None, help="nonblank prior-art terms (omit for automatic selection)")
     out = parser.add_mutually_exclusive_group()
     out.add_argument("--md", action="store_true", help="print a short Markdown report, ready for Discord")
     out.add_argument("--json", action="store_true", help="print the full result as JSON")
