@@ -821,7 +821,11 @@ def history_key(text: str) -> str:
 DEFAULT_HISTORY_LIMIT = 10
 
 
-def recent_runs(idea_filter: str = "", *, limit: int = DEFAULT_HISTORY_LIMIT) -> tuple[list[Json], int]:
+HISTORY_VERDICTS: dict[str, VerdictName] = {"build": "BUILD", "maybe": "MAYBE", "dont-build": "DON'T BUILD"}
+
+
+def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
+                limit: int = DEFAULT_HISTORY_LIMIT) -> tuple[list[Json], int]:
     """Return the newest matching summaries without rescoring or relying on modification times."""
     needle = history_key(idea_filter)
     runs = HOME / "runs"
@@ -850,11 +854,13 @@ def recent_runs(idea_filter: str = "", *, limit: int = DEFAULT_HISTORY_LIMIT) ->
             idea = record["request"]["state"]["idea"]
             verdict, strength, score = record["verdict"], record["strength"], record["composite"]
             if not (isinstance(idea, str) and isinstance(strength, str)
-                    and verdict in ("BUILD", "MAYBE", "DON'T BUILD")
+                    and verdict in HISTORY_VERDICTS.values()
                     and type(score) in (float, int) and math.isfinite(score)):
                 raise ValueError
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             skipped += 1
+            continue
+        if verdict_filter and verdict != verdict_filter:
             continue
         if needle and needle not in history_key(idea):
             continue
@@ -944,13 +950,14 @@ def print_replay(path: Path | None, as_json: bool, *, what_if: bool = False) -> 
             print(f"  {label}: {reason}")
 
 
-def print_history(as_json: bool, idea_filter: str = "", *, limit: int = DEFAULT_HISTORY_LIMIT) -> None:
-    rows, skipped = recent_runs(idea_filter, limit=limit)
+def print_history(as_json: bool, idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
+                  limit: int = DEFAULT_HISTORY_LIMIT) -> None:
+    rows, skipped = recent_runs(idea_filter, verdict_filter=verdict_filter, limit=limit)
     if skipped:
         print(f"buildornot: Skipped {skipped} unreadable or invalid saved run(s).", file=sys.stderr)
     if as_json:
         print(json.dumps(rows, indent=2))
-    elif not rows and idea_filter:
+    elif not rows and (idea_filter or verdict_filter):
         print("No matching saved runs.")
     elif not rows:
         print("No readable saved runs." if skipped else "No saved runs.")
@@ -969,6 +976,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("idea", nargs="?", help="the idea, in a sentence or two")
     parser.add_argument("--filter", dest="idea_filter", metavar="TEXT", type=str.strip,
                         help="match saved idea text case-insensitively before applying the limit (requires --history)")
+    parser.add_argument("--verdict", type=str.lower, choices=HISTORY_VERDICTS,
+                        help="match the original saved verdict before applying the limit (requires --history)")
     parser.add_argument("--limit", type=int, metavar="N",
                         help=f"show up to N matching runs (default: {DEFAULT_HISTORY_LIMIT}; requires --history)")
     parser.add_argument("--what-if", action="store_true", help="replay intentionally edited evidence (requires --replay)")
@@ -991,6 +1000,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--filter requires --history")
         if not args.idea_filter:
             parser.error("--filter requires nonblank text")
+    if args.verdict and not args.history:
+        parser.error("--verdict requires --history")
     if args.limit is not None:
         if not args.history:
             parser.error("--limit requires --history")
@@ -999,13 +1010,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.what_if and not args.replay:
         parser.error("--what-if requires --replay")
     if (args.history or args.replay) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
-        parser.error("--history can only be combined with --filter, --limit and --json" if args.history else
+        parser.error("--history can only be combined with --filter, --verdict, --limit and --json" if args.history else
                      "--replay can only be combined with --json and --what-if")
 
     try:
         if args.history or args.replay:
             if args.history:
-                print_history(args.json, args.idea_filter or "", limit=args.limit or DEFAULT_HISTORY_LIMIT)
+                print_history(args.json, args.idea_filter or "", verdict_filter=HISTORY_VERDICTS.get(args.verdict),
+                              limit=args.limit or DEFAULT_HISTORY_LIMIT)
             else:
                 path = None if args.replay == "-" else Path(args.replay)
                 print_replay(path, args.json, what_if=args.what_if)

@@ -73,6 +73,7 @@ buildornot --history
 buildornot --history --json
 buildornot --history --filter "meal planner" --limit 1
 buildornot --history --limit 50 --json
+buildornot --history --verdict build --filter "meal planner" --limit 3
 ```
 
 See recent verdicts without a key, a network call, or a new judgment. History shows up to ten by
@@ -87,6 +88,10 @@ To find an older idea, use `--filter TEXT` with `--history` (optionally `--json`
 the newest matches, even if none appear in the unfiltered list. It looks for a literal, case-insensitive
 substring in the idea only, not the builder profile, answers or outcome. Equivalent Unicode spellings
 (such as é typed as one character or as e plus a combining accent) match without stripping accents.
+
+Use `--verdict build`, `--verdict maybe` or `--verdict dont-build` to see only runs with that
+original decision. The last example returns the three newest meal planner ideas marked BUILD,
+even if newer runs were MAYBE. Both filters apply before the limit, without rescoring.
 
 To rescore a run, pass its full path to `buildornot --replay FILE` (optionally
 `--json`). Unlike history, replay applies the **current** decision rules to

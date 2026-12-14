@@ -166,3 +166,25 @@ class HistoryTests(unittest.TestCase):
         status, output, errors = self.history()
         self.assertEqual((status, output), (1, ""))
         self.assertIn("buildornot:", errors)
+
+    def test_verdict_uses_saved_label_before_limit_and_combines_with_text(self):
+        self.runs.mkdir()
+        for day, (idea, verdict) in enumerate([("Meal map", "BUILD"), ("Meal plan", "BUILD"),
+                                                ("Meal prep", "DON'T BUILD"), ("City map", "BUILD")], 1):
+            record = {"request": {"state": {"idea": idea}}, "verdict": verdict,
+                      "strength": "clear", "composite": 0.91}
+            (self.runs / f"2026010{day}-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+        status, output, errors = self.history("--verdict", "BUILD", "--filter", "meal", "--limit", "1", "--json")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual([row["idea"] for row in json.loads(output)], ["Meal plan"])
+        self.assertIn("Meal prep", self.history("--verdict", "dont-build")[1])
+        self.assertEqual(self.history("--verdict", "maybe"), (0, "No matching saved runs.\n", ""))
+        self.assertEqual(json.loads(self.history("--verdict", "maybe", "--json")[1]), [])
+
+    def test_verdict_requires_history_and_known_label(self):
+        for args in (["--history", "--verdict", "unknown"], ["--replay", "run.json", "--verdict", "build"],
+                     ["An otherwise valid idea", "--verdict", "maybe"]):
+            with self.subTest(args=args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                bon.main(args)
+            self.assertEqual(error.exception.code, 2)
+        self.assertFalse(self.runs.exists())
