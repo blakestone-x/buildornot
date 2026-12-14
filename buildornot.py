@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -810,9 +811,14 @@ def save_run(record: Json) -> Path | None:
         return None  # saving is a convenience; never fail the verdict over it
 
 
+def history_key(text: str) -> str:
+    """Compare canonically equivalent spellings without altering the recorded idea."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", text).casefold())
+
+
 def recent_runs(idea_filter: str = "") -> tuple[list[Json], int]:
     """Return the ten newest matching summaries without rescoring or relying on modification times."""
-    needle = idea_filter.casefold()
+    needle = history_key(idea_filter)
     runs = HOME / "runs"
     files: list[tuple[str, int, Path]] = []
     try:
@@ -845,7 +851,7 @@ def recent_runs(idea_filter: str = "") -> tuple[list[Json], int]:
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             skipped += 1
             continue
-        if needle and needle not in idea.casefold():
+        if needle and needle not in history_key(idea):
             continue
         rows.append({"file": path.name, "idea": idea, "verdict": verdict, "strength": strength, "composite": score})
         if len(rows) == 10:

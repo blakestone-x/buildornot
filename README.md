@@ -83,7 +83,8 @@ verdict. Outcome edits and older files without a checksum still appear.
 
 To find an older idea, use `--filter TEXT` with `--history` (optionally `--json`). It returns the ten
 newest matches, even if none appear in the unfiltered list. It looks for a literal, case-insensitive
-substring in the idea only, not the builder profile, answers or outcome.
+substring in the idea only, not the builder profile, answers or outcome. Equivalent Unicode spellings
+(such as é typed as one character or as e plus a combining accent) match without stripping accents.
 
 To rescore a run, pass its full path to `buildornot --replay FILE` (optionally
 `--json`). Unlike history, replay applies the **current** decision rules to
