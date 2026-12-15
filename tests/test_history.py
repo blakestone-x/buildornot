@@ -27,6 +27,34 @@ class HistoryTests(unittest.TestCase):
             status = bon.main(["--history", *args])
         return status, output.getvalue(), errors.getvalue()
 
+    def test_needs_outcome_filters_before_limit_without_disclosing_notes(self):
+        self.runs.mkdir()
+        for day, outcome in enumerate((None, None, "  ", [], {}, False, 0, "OMITTED", {"notes": "OMITTED"})):
+            record = {"request": {"state": {"idea": f"Map {day}"}}, "verdict": "BUILD",
+                      "strength": "clear", "composite": 0.9}
+            record["evidence_sha256"] = bon.evidence_digest(record)
+            if day != 0:
+                record["outcome"] = outcome
+            (self.runs / f"202601{day+1:02}-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+        status, output, errors = self.history("--needs-outcome", "--filter", "MAP", "--verdict", "build",
+                                              "--limit", "2", "--json")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual([row["idea"] for row in json.loads(output)], ["Map 4", "Map 3"])
+        self.assertNotIn("outcome", output)
+        self.assertIn("Map 0", self.history("--needs-outcome")[1])
+        self.assertIn("Map 1", self.history("--needs-outcome")[1])
+        self.assertIn("Map 2", self.history("--needs-outcome")[1])
+        self.assertEqual(self.history("--needs-outcome", "--filter", "Map 7"), (0, "No matching saved runs.\n", ""))
+        self.assertEqual(len(json.loads(self.history("--json")[1])), 9)
+        self.assertNotIn("OMITTED", self.history()[1])
+
+    def test_needs_outcome_requires_history(self):
+        for mode in (["idea"], ["--replay", "-"]):
+            errors = io.StringIO()
+            with self.assertRaises(SystemExit), redirect_stderr(errors):
+                bon.main([*mode, "--needs-outcome"])
+            self.assertIn("--needs-outcome requires --history", errors.getvalue())
+
     def test_empty_history_does_not_create_storage(self):
         self.assertEqual(self.history(), (0, "No saved runs.\n", ""))
         self.assertEqual(json.loads(self.history("--json")[1]), [])

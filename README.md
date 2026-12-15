@@ -95,6 +95,12 @@ Use `--verdict build`, `--verdict maybe` or `--verdict dont-build` to see only r
 original decision. The last example returns the three newest meal planner ideas marked BUILD,
 even if newer runs were MAYBE. Both filters apply before the limit, without rescoring.
 
+To follow up on projects you decided to build, try
+`buildornot --history --verdict build --needs-outcome`. This filters before the limit and
+works with `--filter` and `--json`. Missing, null, blank or empty list/object outcomes count
+as unrecorded. A recorded `false` or `0` counts as an answer. History never prints the outcome
+or edits your files.
+
 To rescore a run, copy its filename from history (the `file` field in JSON):
 
 ```sh
