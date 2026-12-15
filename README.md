@@ -81,6 +81,8 @@ default. Use `--limit N` with a positive integer to see fewer or more. Runs are 
 the timestamp in their filenames, so editing an older outcome won't move it to the top. JSON output
 includes only the filename, idea text, original verdict, strength and composite score. It still
 contains your ideas. Invalid run files are skipped with a warning on stderr.
+History and `--replay --compare` both reject scores outside −0.08 to 1.00. The overlap penalty
+can push a valid score slightly below zero. Invalid scores don’t count toward the history limit.
 History skips runs with a mismatched evidence checksum so an edited idea won't inherit the old
 verdict. Outcome edits and older files without a checksum still appear.
 

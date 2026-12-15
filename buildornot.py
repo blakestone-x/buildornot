@@ -11,7 +11,6 @@ import hashlib
 import http.client
 import io
 import json
-import math
 import os
 import re
 import sys
@@ -22,7 +21,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 __version__ = "0.3.0"
 
@@ -824,6 +823,11 @@ DEFAULT_HISTORY_LIMIT = 10
 HISTORY_VERDICTS: dict[str, VerdictName] = {"build": "BUILD", "maybe": "MAYBE", "dont-build": "DON'T BUILD"}
 
 
+def valid_saved_score(score: object) -> TypeGuard[int | float]:
+    """The overlap penalty can take a saved score slightly below zero."""
+    return isinstance(score, (int, float)) and not isinstance(score, bool) and -OVERLAP_PENALTY <= score <= 1
+
+
 def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
                 limit: int = DEFAULT_HISTORY_LIMIT) -> tuple[list[Json], int]:
     """Return the newest matching summaries without rescoring or relying on modification times."""
@@ -854,8 +858,7 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
             idea = record["request"]["state"]["idea"]
             verdict, strength, score = record["verdict"], record["strength"], record["composite"]
             if not (isinstance(idea, str) and isinstance(strength, str)
-                    and verdict in HISTORY_VERDICTS.values()
-                    and type(score) in (float, int) and math.isfinite(score)):
+                    and verdict in HISTORY_VERDICTS.values() and valid_saved_score(score)):
                 raise ValueError
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             skipped += 1
@@ -937,8 +940,7 @@ def replay(path: Path | None, *, what_if: bool = False, compare: bool = False) -
     if compare:
         # Saved outputs aren't evidence. Never use them to calculate the new decision.
         saved, score = record.get("verdict"), record.get("composite")
-        if (saved not in HISTORY_VERDICTS.values() or not isinstance(score, (int, float)) or isinstance(score, bool)
-                or not -OVERLAP_PENALTY <= score <= 1):
+        if saved not in HISTORY_VERDICTS.values() or not valid_saved_score(score):
             raise BuildOrNotError("Comparison requires a saved verdict and valid composite. "
                                   "Omit --compare to replay evidence alone.")
         result["comparison"] = {"saved_verdict": saved, "saved_composite": score,

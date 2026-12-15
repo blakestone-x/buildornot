@@ -98,6 +98,20 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("Skipped 1 ", errors)
         self.assertIn("No matching saved runs.", self.history("--filter", "unrelated")[1])
 
+    def test_history_skips_impossible_scores_before_limit_but_keeps_both_endpoints(self):
+        self.runs.mkdir()
+        for day, score in enumerate((-bon.OVERLAP_PENALTY, 1, 1.01, -0.09, True, float("nan")), 1):
+            record = {"request": {"state": {"idea": f"Example {day}"}}, "verdict": "MAYBE",
+                      "strength": "held back", "composite": score}
+            record["evidence_sha256"] = bon.evidence_digest(record)
+            (self.runs / f"2026010{day}-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+
+        status, output, errors = self.history("--json", "--limit", "2")
+        self.assertEqual(status, 0)
+        self.assertEqual([row["composite"] for row in json.loads(output)], [1, -bon.OVERLAP_PENALTY])
+        self.assertIn("Skipped 4 ", errors)
+        self.assertIn("Example 2", self.history("--limit", "1")[1])
+
     def test_history_limits_valid_runs_not_files_examined(self):
         self.runs.mkdir()
         for day in range(1, 13):
