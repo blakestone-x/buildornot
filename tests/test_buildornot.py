@@ -627,6 +627,29 @@ class OutputTests(unittest.TestCase):
                     self.assertNotIn("Searched GitHub and Hacker News", text)
                     self.assertNotIn("nothing found doing the same job", text)
 
+    def test_cli_duplicate_url_keeps_established_evidence_in_its_original_slot(self) -> None:
+        url = "https://github.com/example/pdf"
+        other = {"full_name": "example/other", "html_url": url + "-other", "stargazers_count": 90}
+        for stars, points, title, verdict, score in (
+            (2, 25, "PDF story", "MAYBE", 0.57),
+            (25, 2, "example/pdf", "MAYBE", 0.57),
+            (25, 90, "example/pdf", "MAYBE", 0.57),
+            (24, 24, "example/pdf", "BUILD", 0.65),
+        ):
+            hit = {"full_name": "example/pdf", "html_url": url, "stargazers_count": stars}
+            story = {"title": "PDF story", "url": url, "points": points}
+            reply = {"answers": answers({"solved": 3}, overlaps=[0.9, 0.1])}
+            output = io.StringIO()
+            with self.subTest(stars=stars, points=points), redirect_stdout(output), redirect_stderr(io.StringIO()), \
+                    mock.patch.object(bon, "request_json", side_effect=[{"items": [hit, other]}, {"hits": [story]}]), \
+                    mock.patch.object(bon, "ask_jev", return_value=reply):
+                self.assertEqual(bon.main(["Convert Markdown notes to PDF", "--search", "pdf",
+                                           "--no-save", "--json"]), 0)
+                record = json.loads(output.getvalue())
+                self.assertEqual((record["verdict"], record["composite"]), (verdict, score))
+                art = record["request"]["state"]["prior_art"]
+                self.assertEqual([item["title"] for item in art], [title, "example/other"])
+
     def test_cli_only_valid_empty_search_lists_allow_a_clear_build(self) -> None:
         for github, hn, status in (
             ({"items": []}, {"hits": []}, "complete"),

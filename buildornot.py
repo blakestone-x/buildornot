@@ -275,6 +275,10 @@ class Candidate:
     def unit(self) -> str:
         return "stars" if self.source == "github" else "points"
 
+    @property
+    def established(self) -> bool:
+        return self.traction >= ESTABLISHED[self.source]
+
     def for_jev(self) -> Json:
         kind = "GitHub repository" if self.source == "github" else "Hacker News post"
         return {"kind": kind, "title": self.title, "description": self.description[:400], self.unit: self.traction}
@@ -442,7 +446,10 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
                     incomplete = True
                     notes.append(f"{name} results were incomplete or malformed; some matches may be missing")
                 for c in matches:
-                    found.setdefault(c.url, c)
+                    # Keep one slot per URL. Don't let a low-star repo hide an established HN post.
+                    previous = found.get(c.url)
+                    if previous is None or (c.established and not previous.established):
+                        found[c.url] = c
                 checked.add(name)
             except HttpError as exc:  # a failed search lowers coverage; it doesn't stop the verdict
                 down.add(name)
@@ -557,7 +564,7 @@ def decide(answers: Json, candidates: list[Candidate], search_status: SearchStat
     for n, c in enumerate(candidates):
         c.overlap = float(answers[f"overlap_{n}"]["noul"])
     established = sorted((c for c in candidates
-                          if (c.overlap or 0) >= OVERLAP_AT and c.traction >= ESTABLISHED[c.source]),
+                          if (c.overlap or 0) >= OVERLAP_AT and c.established),
                          key=lambda c: -c.traction)
     if established:  # one penalty: several URLs for one product shouldn't count several times
         composite -= OVERLAP_PENALTY
