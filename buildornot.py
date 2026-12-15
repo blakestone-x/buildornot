@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import stat
 import sys
 import time
 import unicodedata
@@ -818,6 +819,7 @@ def history_key(text: str) -> str:
 
 
 DEFAULT_HISTORY_LIMIT = 10
+RUN_FILENAME = re.compile(r"([0-9]{8}-[0-9]{6}-[0-9a-f]{8})(?:-([0-9]{1,2}))?\.json")
 
 
 HISTORY_VERDICTS: dict[str, VerdictName] = {"build": "BUILD", "maybe": "MAYBE", "dont-build": "DON'T BUILD"}
@@ -836,7 +838,7 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
     files: list[tuple[str, int, Path]] = []
     try:
         for path in runs.iterdir():
-            match = re.fullmatch(r"([0-9]{8}-[0-9]{6}-[0-9a-f]{8})(?:-([0-9]{1,2}))?\.json", path.name)
+            match = RUN_FILENAME.fullmatch(path.name)
             if match and not path.is_symlink():
                 files.append((match[1], int(match[2] or 0), path))
     except FileNotFoundError:
@@ -871,6 +873,16 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
         if len(rows) == limit:
             break
     return rows, skipped
+
+
+def saved_run_path(name: str) -> Path:
+    path = HOME / "runs" / name
+    try:
+        if stat.S_ISREG(path.lstat().st_mode):
+            return path
+    except OSError as exc:
+        raise BuildOrNotError(f"Cannot read saved run {name}: {exc.strerror}") from exc
+    raise BuildOrNotError(f"Not a regular saved run: {name}")
 
 
 def read_replay_stdin() -> Json:
@@ -993,6 +1005,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--history", action="store_true", help="list recent saved verdicts offline")
     mode.add_argument("--replay", metavar="FILE", help="rescore saved answers offline with current rules (- for stdin)")
+    mode.add_argument("--replay-saved", metavar="NAME", help="replay a filename from --history in the runs directory")
     mode.add_argument("idea", nargs="?", help="the idea, in a sentence or two")
     parser.add_argument("--filter", dest="idea_filter", metavar="TEXT", type=str.strip,
                         help="match saved idea text case-insensitively before applying the limit (requires --history)")
@@ -1001,8 +1014,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, metavar="N",
                         help=f"show up to N matching runs (default: {DEFAULT_HISTORY_LIMIT}; requires --history)")
     parser.add_argument("--compare", action="store_true",
-                        help="compare with the saved verdict and score (requires --replay)")
-    parser.add_argument("--what-if", action="store_true", help="replay intentionally edited evidence (requires --replay)")
+                        help="compare with the saved verdict and score during replay")
+    parser.add_argument("--what-if", action="store_true", help="replay intentionally edited evidence")
     parser.add_argument("--for", dest="for_whom", default="", help="who it's for and the use case")
     parser.add_argument("--builder", default="", help="your skills, time and any audience you already have")
     parser.add_argument("--search", default=None, help="nonblank prior-art terms (omit for automatic selection)")
@@ -1017,6 +1030,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.replay == "":
         parser.error("--replay requires a file or - for stdin")
+    if args.replay_saved is not None and not RUN_FILENAME.fullmatch(args.replay_saved):
+        parser.error("--replay-saved requires a filename from --history. Use --replay FILE for paths.")
+    replaying = args.replay is not None or args.replay_saved is not None
     if args.idea_filter is not None:
         if not args.history:
             parser.error("--filter requires --history")
@@ -1029,21 +1045,24 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--limit requires --history")
         if args.limit < 1:
             parser.error("--limit must be a positive integer")
-    if args.compare and not args.replay:
-        parser.error("--compare requires --replay")
-    if args.what_if and not args.replay:
-        parser.error("--what-if requires --replay")
-    if (args.history or args.replay) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
+    if args.compare and not replaying:
+        parser.error("--compare requires --replay or --replay-saved")
+    if args.what_if and not replaying:
+        parser.error("--what-if requires --replay or --replay-saved")
+    if (args.history or replaying) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
         parser.error("--history can only be combined with --filter, --verdict, --limit and --json" if args.history else
-                     "--replay can only be combined with --json, --compare and --what-if")
+                     "Replay can only be combined with --json, --compare and --what-if")
 
     try:
-        if args.history or args.replay:
+        if args.history or replaying:
             if args.history:
                 print_history(args.json, args.idea_filter or "", verdict_filter=HISTORY_VERDICTS.get(args.verdict),
                               limit=args.limit or DEFAULT_HISTORY_LIMIT)
             else:
-                path = None if args.replay == "-" else Path(args.replay)
+                if args.replay_saved:
+                    path = saved_run_path(args.replay_saved)
+                else:
+                    path = None if args.replay == "-" else Path(args.replay)
                 print_replay(path, args.json, what_if=args.what_if, compare=args.compare)
             sys.stdout.flush()
             return 0

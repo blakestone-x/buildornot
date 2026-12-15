@@ -95,8 +95,18 @@ Use `--verdict build`, `--verdict maybe` or `--verdict dont-build` to see only r
 original decision. The last example returns the three newest meal planner ideas marked BUILD,
 even if newer runs were MAYBE. Both filters apply before the limit, without rescoring.
 
-To rescore a run, pass its full path to `buildornot --replay FILE` (optionally
-`--json`). Unlike history, replay applies the **current** decision rules to
+To rescore a run, copy its filename from history (the `file` field in JSON):
+
+```sh
+buildornot --replay-saved 20260101-120000-1234abcd.json --compare
+```
+
+`--replay-saved NAME` looks only in your configured runs directory, never in
+the current directory. It accepts a run filename, not a path or symlink.
+For a separate copy, use `buildornot --replay FILE`. Both modes support
+`--json`, `--compare` and `--what-if`.
+
+Unlike history, replay applies the **current** decision rules to
 the original answers, alternatives and search status. It never searches again,
 calls Jev, saves a run or changes your outcome. Use a full run file, not
 a history summary. Older files without `search_status`, `request.state` (idea

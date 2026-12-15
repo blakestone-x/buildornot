@@ -202,3 +202,46 @@ class HistoryTests(unittest.TestCase):
                 bon.main(args)
             self.assertEqual(error.exception.code, 2)
         self.assertFalse(self.runs.exists())
+
+    def test_replay_history_filename_with_compare_and_checksum_checks(self):
+        self.runs.mkdir()
+        path = self.runs / "20260101-120000-1234abcd-10.json"
+        example = Path(__file__).resolve().parents[1] / "examples" / "replay.json"
+        record = json.loads(example.read_text(encoding="utf-8"))
+        record.update(verdict="BUILD", strength="clear", composite=0.91, evidence_sha256=bon.evidence_digest(record))
+        original = json.dumps(record).encode()
+        path.write_bytes(original)
+        name = json.loads(self.history("--json")[1])[0]["file"]
+        args = ["--replay-saved", name, "--compare", "--json"]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(bon.main(args), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["evidence"], "matched")
+        self.assertTrue(result["comparison"]["verdict_changed"])
+        self.assertEqual(path.read_bytes(), original)
+
+        record["request"]["state"]["idea"] = "Changed"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            self.assertEqual(bon.main(args), 1)
+        self.assertIn("checksum mismatch", errors.getvalue())
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(bon.main([*args, "--what-if"]), 0)
+        self.assertEqual(json.loads(output.getvalue())["evidence"], "what-if")
+
+    def test_replay_saved_requires_a_history_name_and_exclusive_mode(self):
+        name = "20260101-120000-1234abcd.json"
+        for args in (["../" + name], ["./" + name], ["-"], [""], ["other.json"],
+                     [name, "--history"], [name, "--replay", "-"], [name, "--search", "maps"]):
+            with self.subTest(args=args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                bon.main(["--replay-saved", *args])
+            self.assertEqual(error.exception.code, 2)
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(bon.main(["--replay-saved", name]), 1)
+            self.assertFalse(self.runs.exists())
+            (self.runs / name).mkdir(parents=True)
+            with patch.object(bon, "replay", side_effect=AssertionError("not a regular file")):
+                self.assertEqual(bon.main(["--replay-saved", name]), 1)
