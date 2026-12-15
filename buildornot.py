@@ -821,7 +821,8 @@ def save_run(record: Json) -> Path | None:
 
 
 def history_key(text: str) -> str:
-    """Compare canonically equivalent spellings without altering the recorded idea."""
+    """Match run() whitespace handling and equivalent spellings without editing the idea."""
+    text = " ".join(text.split())
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", text).casefold())
 
 

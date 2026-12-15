@@ -88,7 +88,8 @@ verdict. Outcome edits and older files without a checksum still appear.
 
 To find an older idea, use `--filter TEXT` with `--history` (optionally `--json`). The limit applies to
 the newest matches, even if none appear in the unfiltered list. It looks for a literal, case-insensitive
-substring in the idea only, not the builder profile, answers or outcome. Equivalent Unicode spellings
+substring in the idea only, not the builder profile, answers or outcome. As when saving an idea,
+repeated spaces, tabs and line breaks count as one space. Equivalent Unicode spellings
 (such as é typed as one character or as e plus a combining accent) match without stripping accents.
 
 Use `--verdict build`, `--verdict maybe` or `--verdict dont-build` to see only runs with that

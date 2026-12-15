@@ -98,6 +98,19 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("Café map for students", self.history()[1])
         self.assertEqual(path.read_bytes(), original)
 
+    def test_filter_accepts_original_pasted_whitespace_after_run_normalizes_idea(self):
+        self.runs.mkdir()
+        idea = "Meal planner for students"
+        record = {"request": {"state": {"idea": idea}}, "verdict": "BUILD",
+                  "strength": "clear", "composite": 0.92}
+        (self.runs / "20260101-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+        for query in ("Meal  planner", "Meal\nplanner\tfor students", "MEAL\u00a0planner"):
+            with self.subTest(query=query):
+                status, output, errors = self.history("--filter", query, "--json")
+                self.assertEqual((status, errors), (0, ""))
+                self.assertEqual([row["idea"] for row in json.loads(output)], [idea])
+        self.assertEqual(json.loads(self.history("--filter", "Mealplanner", "--json")[1]), [])
+
     def test_filter_matches_equivalent_accents_without_changing_idea_text(self):
         self.runs.mkdir()
         ideas = ["Café map", "Cafe\u0301 map", "Cafe map"]
