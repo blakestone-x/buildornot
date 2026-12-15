@@ -55,6 +55,19 @@ class HistoryTests(unittest.TestCase):
                 bon.main([*mode, "--needs-outcome"])
             self.assertIn("--needs-outcome requires --history", errors.getvalue())
 
+    def test_duplicate_fields_skip_ambiguous_run_before_limit(self):
+        self.runs.mkdir()
+        record = {"request": {"state": {"idea": "Original"}}, "verdict": "BUILD",
+                  "strength": "clear", "composite": 0.9}
+        clean = json.dumps(record)
+        edited = clean.replace('"Original"', '"Edited"').replace('"BUILD"', '"MAYBE", "verdict": "BUILD"')
+        for day, text in enumerate((clean, edited), 1):
+            (self.runs / f"2026010{day}-120000-1234abcd.json").write_text(text, encoding="utf-8")
+        status, output, errors = self.history("--limit", "1", "--json")
+        self.assertEqual(status, 0)
+        self.assertEqual([r["idea"] for r in json.loads(output)], ["Original"])
+        self.assertIn("1", errors)
+
     def test_empty_history_does_not_create_storage(self):
         self.assertEqual(self.history(), (0, "No saved runs.\n", ""))
         self.assertEqual(json.loads(self.history("--json")[1]), [])

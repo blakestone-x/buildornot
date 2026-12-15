@@ -145,6 +145,10 @@ art, questions, model responses and search details together: moving a match
 would attach its answer to the wrong alternative. A mismatch stops replay.
 Changing `outcome` or a saved verdict doesn't affect this check.
 
+When editing a run, replace the old value rather than adding a second copy of
+the same key. History skips files with duplicate JSON keys, and replay rejects
+them even with `--what-if` so it never silently chooses between two answers.
+
 - **Matched** means the checksum agrees, not that the evidence is authentic.
   Anyone editing the file can replace the checksum.
 - **Unverified** means no checksum was present, as in older runs and the example.

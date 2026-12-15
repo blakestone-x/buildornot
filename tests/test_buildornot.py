@@ -783,6 +783,25 @@ class ReplayTests(unittest.TestCase):
             save.assert_not_called()
         return status, out.getvalue(), err.getvalue()
 
+    def test_duplicate_answer_cannot_silently_flip_a_verified_replay(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        sample["response"]["answers"]["overlap_0"]["noul"] = 0.4
+        sample["evidence_sha256"] = bon.evidence_digest(sample)
+        clean = json.dumps(sample)
+        self.assertEqual(json.loads(self.pipe_replay(clean.encode())[1])["verdict"], "BUILD")
+        # Last-key-wins would discard the established match and still pass the checksum.
+        edited = clean.replace('"noul": 0.4', '"noul": 0.9, "noul": 0.4')
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "duplicate.json"
+            path.write_text(edited, encoding="utf-8")
+            for what_if in (False, True):
+                with self.assertRaisesRegex(bon.BuildOrNotError, "Duplicate JSON key"):
+                    bon.replay(path, what_if=what_if)
+                args = ["--what-if"] if what_if else []
+                status, output, error = self.pipe_replay(edited.encode(), *args)
+                self.assertEqual((status, output), (1, ""))
+                self.assertIn("Duplicate JSON key", error)
+
     def test_compare_what_if_against_saved_decision(self) -> None:
         sample = json.loads(self.example.read_text(encoding="utf-8"))
         sample.update(verdict="MAYBE", composite=0.57, outcome="private outcome")

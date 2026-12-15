@@ -843,6 +843,21 @@ def valid_saved_score(score: object) -> TypeGuard[int | float]:
     return isinstance(score, (int, float)) and not isinstance(score, bool) and -OVERLAP_PENALTY <= score <= 1
 
 
+class DuplicateRunKey(ValueError):
+    """A saved or edited run contains conflicting JSON fields."""
+
+
+def parse_run(text: str) -> Json:
+    # Check every object before JSON decoding can silently discard earlier answers.
+    def unique_fields(pairs: list[tuple[str, Any]]) -> Json:
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise DuplicateRunKey
+        return fields
+
+    return json.loads(text, object_pairs_hook=unique_fields)
+
+
 def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
                 limit: int = DEFAULT_HISTORY_LIMIT, needs_outcome: bool = False) -> tuple[list[Json], int]:
     """Return the newest matching summaries without rescoring or relying on modification times."""
@@ -866,7 +881,7 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
             if not path.is_file():
                 skipped += 1
                 continue
-            record = json.loads(path.read_text(encoding="utf-8-sig"))
+            record = parse_run(path.read_text(encoding="utf-8-sig"))
             # Don't pair edited evidence with the original decision.
             if "evidence_sha256" in record and record["evidence_sha256"] != evidence_digest(record):
                 raise ValueError
@@ -914,7 +929,7 @@ def read_replay_stdin() -> Json:
         raw = data.encode("utf-8") if isinstance(data, str) else data
         if len(raw) > MAX_REPLAY_STDIN_BYTES:
             raise BuildOrNotError("Standard input exceeds 16 MiB. Use --replay FILE instead.")
-        return json.loads(raw.decode("utf-8-sig"))
+        return parse_run(raw.decode("utf-8-sig"))
     except UnicodeError as exc:
         raise BuildOrNotError("Standard input must be a UTF-8 JSON run.") from exc
     except json.JSONDecodeError as exc:
@@ -924,7 +939,7 @@ def read_replay_stdin() -> Json:
 def replay(path: Path | None, *, what_if: bool = False, compare: bool = False) -> Json:
     """Recompute the decision from recorded evidence, not the saved verdict."""
     try:
-        record = read_replay_stdin() if path is None else json.loads(path.read_text(encoding="utf-8-sig"))
+        record = read_replay_stdin() if path is None else parse_run(path.read_text(encoding="utf-8-sig"))
         status: SearchStatus = record["search_status"]
         state = record["request"]["state"]
         answers = record["response"]["answers"]
@@ -960,6 +975,8 @@ def replay(path: Path | None, *, what_if: bool = False, compare: bool = False) -
     except OSError as exc:
         source = "standard input" if path is None else "replay file"
         raise BuildOrNotError(f"Cannot read {source}: {exc.strerror}") from exc
+    except DuplicateRunKey as exc:
+        raise BuildOrNotError("Duplicate JSON key in run. Keep only one value per field before replaying.") from exc
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise BuildOrNotError("Invalid or incomplete run. Use a full saved run, not a --history summary.") from exc
 
