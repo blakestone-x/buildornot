@@ -544,8 +544,13 @@ def validate_answers(answers: Json, candidate_count: int) -> None:
         probs = answer.get("probabilities")
         if probs is not None and not isinstance(probs, dict):
             raise ValueError(f"{key}.probabilities must be an object or null")
-        if isinstance(probs, dict) and "0" in probs:
-            bounded_number(f"{key}.probabilities[0]", probs["0"])
+        if isinstance(probs, dict):
+            # Sparse maps are valid, but a misspelled "0" must not bypass a floor.
+            levels = {str(i) for i in range(len(spec["criteria"]))}
+            for level, probability in probs.items():
+                if level not in levels:
+                    raise ValueError(f"{key}.probabilities contains an unknown level")
+                bounded_number(f"{key}.probabilities[{level}]", probability)
 
 
 def decide(answers: Json, candidates: list[Candidate], search_status: SearchStatus = "complete") -> Verdict:

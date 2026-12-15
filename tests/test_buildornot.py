@@ -528,6 +528,8 @@ class RunTests(unittest.TestCase):
         for field, bad in (("deal_blocked_access", {"noul": -0.2}), ("pain", {"score": 5}),
                            ("feasible", {"score": 3, "probabilities": {"0": 1.1}}),
                            ("pain", {"score": 2, "probabilities": [0.5, 0, 0, 0, 0.5]}),
+                           ("pain", {"score": 2, "probabilities": {"00": 0.5, "4": 0.5}}),
+                           ("reach", {"score": 3, "probabilities": {"3": -1}}),
                            ("benefit", None), ("benefit", {"noul": True}),
                            ("overlap_0", {"noul": 0.9}), ("reach", {"score": float("nan")})):
             reply = answers(STRONG)
@@ -949,6 +951,21 @@ class ReplayTests(unittest.TestCase):
         for malformed in ([0.5, 0, 0, 0, 0.5], '{"0":0.5,"4":0.5}', False):
             with self.subTest(malformed=malformed):
                 reply["pain"]["probabilities"] = malformed
+                status, output, error = self.pipe_replay(json.dumps(sample).encode())
+                self.assertEqual((status, output), (1, ""))
+                self.assertIn("Invalid or incomplete run", error)
+
+    def test_replay_rejects_unknown_rungs_and_invalid_nonzero_rung_probabilities(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        sample["response"]["answers"]["overlap_0"]["noul"] = 0.4
+        pain = sample["response"]["answers"]["pain"]
+        pain["probabilities"] = {"3": 1}
+        status, output, _ = self.pipe_replay(json.dumps(sample).encode())
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output)["verdict"], "BUILD")
+        for probs in ({"00": 1}, {"5": 1}, {"0": 0, "3": 1.5}, {"2": True}, {"2": "1"}):
+            with self.subTest(probs=probs):
+                pain["probabilities"] = probs
                 status, output, error = self.pipe_replay(json.dumps(sample).encode())
                 self.assertEqual((status, output), (1, ""))
                 self.assertIn("Invalid or incomplete run", error)
