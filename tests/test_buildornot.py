@@ -560,6 +560,32 @@ class OutputTests(unittest.TestCase):
         return {"queries": ["markdown pdf"], "notes": ["a note"],
                 "request": {"state": {"idea": "idea " * 100, "for_whom": "writers", "prior_art": [{}, {}, {}]}}}
 
+    def test_reports_link_the_cited_alternative_even_below_both_display_limits(self) -> None:
+        matches = [repo(1, f"o/new{i}") for i in range(4)] + [repo(25, "o/known"), repo(90, "o/cited")]
+        verdict = bon.decide(answers({"solved": 3}, overlaps=[0.99, 0.95, 0.9, 0.85, 0.8, 0.75]), matches)
+        self.assertEqual((verdict.verdict, verdict.composite), ("MAYBE", 0.57))
+        self.assertIn("Already exists: o/cited", verdict.reasons_against[0])
+        record = self.record()
+        for notes in ([], ["long note " * 300]):
+            record["notes"] = notes
+            md = bon.report_markdown(record, verdict)
+            self.assertEqual(md.count(matches[-1].url), 1)
+            self.assertEqual(md.count("likely same job"), 3)
+            self.assertIn(matches[0].url, md)
+            self.assertIn(matches[1].url, md)
+        text = bon.report_text(record, verdict, None)
+        self.assertEqual(text.count(matches[-1].url), 1)
+        self.assertEqual(text.count("likely same job"), 5)
+        self.assertEqual(verdict.overlaps, matches)  # full ranking stays intact
+
+    def test_reports_keep_overlap_order_without_a_penalty(self) -> None:
+        matches = [repo(1, f"o/new{i}") for i in range(3)] + [repo(900, "o/unrelated")]
+        verdict = bon.decide(answers(overlaps=[0.9, 0.8, 0.75, 0.74]), matches)
+        md = bon.report_markdown(self.record(), verdict)
+        self.assertNotIn(matches[-1].url, md)
+        positions = [md.index(c.url) for c in matches[:3]]
+        self.assertEqual(positions, sorted(positions))
+
     def test_markdown_fits_a_discord_message_and_hides_previews(self) -> None:
         v = bon.decide(answers(overlaps=[0.9, 0.8, 0.7]), [repo(900, f"o/r{i}") for i in range(3)])
         md = bon.report_markdown(self.record(), v)

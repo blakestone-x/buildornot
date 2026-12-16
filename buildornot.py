@@ -517,6 +517,13 @@ class Verdict:
     held_back: list[str] = field(default_factory=list)  # why it isn't BUILD despite the score
     overlaps: list[Candidate] = field(default_factory=list)
     dimensions: Json = field(default_factory=dict)
+    cited_match: Candidate | None = None
+
+    def report_matches(self, limit: int) -> list[Candidate]:
+        # Give the alternative named under "Already exists" first dibs on link space.
+        if self.cited_match is None:
+            return self.overlaps[:limit]
+        return [self.cited_match, *(c for c in self.overlaps if c is not self.cited_match)][:limit]
 
 
 def lowest_level_odds(answer: Json) -> float:
@@ -626,12 +633,12 @@ def decide(answers: Json, candidates: list[Candidate], search_status: SearchStat
     for_ = [reason(d) for k, d in ordered if favorable(k, d) is True]
     against = [reason(d) for k, d in ordered
                if favorable(k, d) is False and not (k == "solved" and established)]
-    if established:
-        top = established[0]
+    top = established[0] if established else None
+    if top is not None:
         against.insert(0, f"Already exists: {top.title} ({top.traction} {top.unit})")
     overlaps = sorted((c for c in candidates if (c.overlap or 0) >= 0.5), key=lambda c: -(c.overlap or 0))
     return Verdict(verdict, strength, composite, margin, for_[:3], against[:4],
-                   [label for label, _ in breakers], held_back, overlaps, dims)
+                   [label for label, _ in breakers], held_back, overlaps, dims, cited_match=top)
 
 
 # ---------------------------------------------------------------- output
@@ -680,7 +687,7 @@ def report_text(r: Json, v: Verdict, saved: Path | None) -> str:
         lines.append(f"\n  Searched GitHub and Hacker News for: {terms}")
     if v.overlaps:
         lines += [f"    {c.overlap:.0%} likely same job  {c.title} ({c.traction} {c.unit})  {c.url}"
-                  for c in v.overlaps[:5]]
+                  for c in v.report_matches(5)]
     elif state["prior_art"]:
         lines.append(f"    {len(state['prior_art'])} results, none doing the same job")
     lines += [f"  note: {n}" for n in r["notes"]]
@@ -724,7 +731,8 @@ def report_markdown(r: Json, v: Verdict) -> str:
             full.extend(f"- {i}" for i in items)
     through_reasons = len(full)
     full.append(prior)
-    full.extend(match_line(c, True) for c in v.overlaps[:3])
+    matches = v.report_matches(3)
+    full.extend(match_line(c, True) for c in matches)
     full.extend(f"-# {n}" for n in r["notes"])
     full.append(footer)
     if fits(full):
@@ -742,7 +750,7 @@ def report_markdown(r: Json, v: Verdict) -> str:
                 if fits(lines + group + [prior] + tail):
                     lines.extend(group)
     lines.append(prior)
-    for candidate in v.overlaps[:3]:
+    for candidate in matches:
         for link in (True, False):
             line = match_line(candidate, link)
             if fits(lines + [line] + tail):
