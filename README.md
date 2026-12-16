@@ -102,6 +102,12 @@ works with `--filter` and `--json`. Missing, null, blank or empty list/object ou
 as unrecorded. A recorded `false` or `0` counts as an answer. History never prints the outcome
 or edits your files.
 
+If you revisit ideas, use `buildornot --history --latest-per-idea --verdict build --needs-outcome`.
+It checks only the newest valid run for each idea before filtering verdicts and outcomes, then
+applies the limit. A later MAYBE or a recorded outcome on the latest run keeps an older BUILD
+off this list. Grouping uses the full idea text with the same normalization as `--filter`,
+even if the builder or audience changed. Omit `--latest-per-idea` to see individual runs.
+
 To rescore a run, copy its filename from history (the `file` field in JSON):
 
 ```sh

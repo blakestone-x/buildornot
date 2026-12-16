@@ -48,6 +48,37 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(len(json.loads(self.history("--json")[1])), 9)
         self.assertNotIn("OMITTED", self.history()[1])
 
+    def test_latest_per_idea_groups_valid_runs_before_verdict_outcome_and_limit(self):
+        self.runs.mkdir()
+        for day, (idea, verdict, outcome) in enumerate([
+            ("Cafe map", "BUILD", None), ("Transit map", "BUILD", None),
+            ("Café map", "BUILD", None), ("City map", "BUILD", None),
+            ("CAFE\u0301   MAP", "MAYBE", None), ("City map", "BUILD", 0),
+        ], 1):
+            record = {"request": {"state": {"idea": idea}}, "verdict": verdict,
+                      "strength": "clear", "composite": 0.81, "outcome": outcome}
+            (self.runs / f"2026010{day}-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+        record["request"]["state"]["idea"] = "Transit map"
+        record["composite"] = 2
+        (self.runs / "20260107-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+        args = ["--verdict", "build", "--needs-outcome", "--limit", "2", "--json"]
+        self.assertEqual([r["idea"] for r in json.loads(self.history(*args)[1])], ["City map", "Café map"])
+        status, output, errors = self.history("--latest-per-idea", "--filter", "map", *args)
+        self.assertEqual(status, 0)
+        self.assertIn("Skipped 1", errors)
+        self.assertEqual([r["idea"] for r in json.loads(output)], ["Transit map", "Cafe map"])
+        text = self.history("--latest-per-idea")[1]
+        self.assertEqual(text.count("City map"), 1)
+        self.assertIn("CAFE\u0301   MAP", text)
+        self.assertNotIn("Café map", text)
+
+    def test_latest_per_idea_requires_history(self):
+        for mode in (["idea"], ["--replay", "-"]):
+            errors = io.StringIO()
+            with self.assertRaises(SystemExit), redirect_stderr(errors):
+                bon.main([*mode, "--latest-per-idea"])
+            self.assertIn("--latest-per-idea requires --history", errors.getvalue())
+
     def test_needs_outcome_requires_history(self):
         for mode in (["idea"], ["--replay", "-"]):
             errors = io.StringIO()
