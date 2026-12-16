@@ -324,6 +324,29 @@ class PriorArtTests(unittest.TestCase):
         self.assertEqual(len(found), 12)  # 20 unique results, capped at 12
         self.assertEqual(len({c.url for c in found}), 12)
 
+    def test_cap_keeps_top_matches_from_each_query_and_source(self) -> None:
+        def github(q: str, limit: int) -> list[bon.Candidate]:
+            return [repo(i, f"{q}/r{i}") for i in range(limit)]
+
+        def hn(q: str, limit: int) -> list[bon.Candidate]:
+            return [bon.Candidate("hn", f"{q}/h{i}", f"https://example.org/{q}/{i}", "", 150)
+                    for i in range(limit)]
+
+        with mock.patch.object(bon, "search_github", side_effect=github), \
+                mock.patch.object(bon, "search_hn", side_effect=hn):
+            found, status = bon.find_prior_art(["a", "b"], [])
+        self.assertEqual(status, "complete")
+        self.assertEqual([c.title for c in found],
+                         [f"{q}/{source}{i}" for q in "ab" for source in "rh" for i in range(3)])
+
+    def test_cap_uses_best_rank_of_duplicate_without_moving_its_slot(self) -> None:
+        first = [repo(i, f"a/r{i}") for i in range(8)]
+        second = [repo(500, "a/r7")] + [repo(i, f"b/r{i}") for i in range(6)]
+        with mock.patch.object(bon, "search_github", side_effect=[first, second]), \
+                mock.patch.object(bon, "search_hn", return_value=[]):
+            found, _ = bon.find_prior_art(["a", "b"], [])
+        self.assertEqual(found, first[:6] + second[:6])
+
     def test_private_and_malformed_github_results_are_dropped(self) -> None:
         body = {"items": [
             {"full_name": "org/secret", "html_url": "https://github.com/org/secret", "private": True},

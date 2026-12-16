@@ -431,6 +431,7 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
     if not queries:
         return [], "not run"
     found: dict[str, Candidate] = {}
+    best_rank: dict[str, int] = {}
     checked: set[str] = set()  # even an empty result is a successful check
     incomplete = False
     down: set[str] = set()  # sources that failed once this run; don't retry them per query
@@ -445,7 +446,8 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
                     # Keep the matches and continue with later queries, unlike a source outage.
                     incomplete = True
                     notes.append(f"{name} results were incomplete or malformed; some matches may be missing")
-                for c in matches:
+                for rank, c in enumerate(matches):
+                    best_rank[c.url] = min(rank, best_rank.get(c.url, rank))
                     # Keep one slot per URL. Don't let a low-star repo hide an established HN post.
                     previous = found.get(c.url)
                     if previous is None or (c.established and not previous.established):
@@ -460,7 +462,10 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
                 else:
                     notes.append(f"{name} search failed, so {coverage} ({str(exc)[:120]})")
     status: SearchStatus = "failed" if not checked else "partial" if down or incomplete else "complete"
-    return list(found.values())[:12], status
+    # Take the first match from every query/source before second matches, etc.
+    # Preserve discovery order for ties and for the positional overlap answers.
+    selected = set(sorted(found, key=best_rank.__getitem__)[:12])
+    return [c for url, c in found.items() if url in selected], status
 
 
 # ---------------------------------------------------------------- the judgment request
