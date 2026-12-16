@@ -118,6 +118,9 @@ the original answers, alternatives and search status. It never searches again,
 calls Jev, saves a run or changes your outcome. Use a full run file, not
 a history summary. Older files without `search_status`, `request.state` (idea
 and prior art) or the required `response.answers` cannot be replayed.
+Both new judgments and replays accept sparse score probabilities. If the
+reported levels add up to more than 100% (allowing for rounding to three
+decimal places), the tool stops instead of issuing a verdict.
 The result includes your idea and reasons, but not raw responses or links:
 the stored alternatives omit URLs.
 

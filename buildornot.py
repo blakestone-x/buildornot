@@ -547,10 +547,15 @@ def validate_answers(answers: Json, candidate_count: int) -> None:
         if isinstance(probs, dict):
             # Sparse maps are valid, but a misspelled "0" must not bypass a floor.
             levels = {str(i) for i in range(len(spec["criteria"]))}
+            total = 0.0
             for level, probability in probs.items():
                 if level not in levels:
                     raise ValueError(f"{key}.probabilities contains an unknown level")
-                bounded_number(f"{key}.probabilities[{level}]", probability)
+                total += bounded_number(f"{key}.probabilities[{level}]", probability)
+            # Sparse maps can omit mass. Allow half a thousandth per reported
+            # level for rounding, but never trust a materially overfull map.
+            if total > 1 + len(probs) * 0.0005 + 1e-12:
+                raise ValueError(f"{key}.probabilities exceed 100% in total")
 
 
 def decide(answers: Json, candidates: list[Candidate], search_status: SearchStatus = "complete") -> Verdict:

@@ -530,6 +530,7 @@ class RunTests(unittest.TestCase):
                            ("pain", {"score": 2, "probabilities": [0.5, 0, 0, 0, 0.5]}),
                            ("pain", {"score": 2, "probabilities": {"00": 0.5, "4": 0.5}}),
                            ("reach", {"score": 3, "probabilities": {"3": -1}}),
+                           ("pain", {"score": 3, "probabilities": {"3": 1, "4": 0.8}}),
                            ("benefit", None), ("benefit", {"noul": True}),
                            ("overlap_0", {"noul": 0.9}), ("reach", {"score": float("nan")})):
             reply = answers(STRONG)
@@ -988,6 +989,21 @@ class ReplayTests(unittest.TestCase):
                 status, output, error = self.pipe_replay(json.dumps(sample).encode())
                 self.assertEqual((status, output), (1, ""))
                 self.assertIn("Invalid or incomplete run", error)
+
+    def test_replay_allows_sparse_or_rounded_odds_but_not_overfull_maps(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        reply = sample["response"]["answers"]
+        reply["overlap_0"]["noul"] = 0.4
+        for probs in ({"3": 0.8}, {"2": 0.334, "3": 0.333, "4": 0.334}):
+            with self.subTest(probs=probs):
+                reply["pain"]["probabilities"] = probs
+                status, output, error = self.pipe_replay(json.dumps(sample).encode())
+                self.assertEqual((status, error), (0, ""))
+                self.assertEqual(json.loads(output)["verdict"], "BUILD")
+        reply["pain"]["probabilities"] = {"3": 1, "4": 0.8}
+        status, output, error = self.pipe_replay(json.dumps(sample).encode())
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("Invalid or incomplete run", error)
 
     def test_replay_uses_the_same_bottom_probability_fallback_as_decide(self) -> None:
         record = json.loads(self.example.read_text(encoding="utf-8"))
