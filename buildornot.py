@@ -881,7 +881,7 @@ def parse_run(text: str) -> Json:
 
 def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
                 limit: int = DEFAULT_HISTORY_LIMIT, needs_outcome: bool = False,
-                latest_per_idea: bool = False) -> tuple[list[Json], int]:
+                latest_per_idea: bool = False, needs_search: bool = False) -> tuple[list[Json], int]:
     """Return the newest matching summaries without rescoring or relying on modification times."""
     needle = history_key(idea_filter)
     runs = HOME / "runs"
@@ -926,6 +926,8 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
                     continue
                 seen.add(key)
         if verdict_filter and verdict != verdict_filter:
+            continue
+        if needs_search and record.get("search_status") not in ("partial", "failed", "not run"):
             continue
         if needs_outcome:
             outcome = record.get("outcome")
@@ -1051,14 +1053,14 @@ def print_replay(path: Path | None, as_json: bool, *, what_if: bool = False, com
 
 def print_history(as_json: bool, idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
                   limit: int = DEFAULT_HISTORY_LIMIT, needs_outcome: bool = False,
-                  latest_per_idea: bool = False) -> None:
+                  latest_per_idea: bool = False, needs_search: bool = False) -> None:
     rows, skipped = recent_runs(idea_filter, verdict_filter=verdict_filter, limit=limit,
-                                needs_outcome=needs_outcome, latest_per_idea=latest_per_idea)
+                                needs_outcome=needs_outcome, latest_per_idea=latest_per_idea, needs_search=needs_search)
     if skipped:
         print(f"buildornot: Skipped {skipped} unreadable or invalid saved run(s).", file=sys.stderr)
     if as_json:
         print(json.dumps(rows, indent=2))
-    elif not rows and (idea_filter or verdict_filter or needs_outcome):
+    elif not rows and (idea_filter or verdict_filter or needs_outcome or needs_search):
         print("No matching saved runs.")
     elif not rows:
         print("No readable saved runs." if skipped else "No saved runs.")
@@ -1082,6 +1084,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="match the original saved verdict before applying the limit (requires --history)")
     parser.add_argument("--latest-per-idea", action="store_true",
                         help="keep the newest valid run per idea before filtering verdicts or outcomes (requires --history)")
+    parser.add_argument("--needs-search", action="store_true",
+                        help="find partial, failed or skipped prior-art searches (requires --history)")
     parser.add_argument("--needs-outcome", action="store_true",
                         help="show only saved runs with no outcome recorded (requires --history)")
     parser.add_argument("--limit", type=int, metavar="N",
@@ -1115,6 +1119,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--verdict requires --history")
     if args.latest_per_idea and not args.history:
         parser.error("--latest-per-idea requires --history")
+    if args.needs_search and not args.history:
+        parser.error("--needs-search requires --history")
     if args.needs_outcome and not args.history:
         parser.error("--needs-outcome requires --history")
     if args.limit is not None:
@@ -1127,7 +1133,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.what_if and not replaying:
         parser.error("--what-if requires --replay or --replay-saved")
     if (args.history or replaying) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
-        parser.error("--history can only be combined with --filter, --verdict, --latest-per-idea, --needs-outcome, --limit and --json" if args.history else
+        parser.error("--history can only be combined with --filter, --verdict, --latest-per-idea, --needs-outcome, --needs-search, --limit and --json" if args.history else
                      "Replay can only be combined with --json, --compare and --what-if")
 
     try:
@@ -1135,7 +1141,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.history:
                 print_history(args.json, args.idea_filter or "", verdict_filter=HISTORY_VERDICTS.get(args.verdict),
                               limit=args.limit or DEFAULT_HISTORY_LIMIT, needs_outcome=args.needs_outcome,
-                              latest_per_idea=args.latest_per_idea)
+                              latest_per_idea=args.latest_per_idea, needs_search=args.needs_search)
             else:
                 if args.replay_saved:
                     path = saved_run_path(args.replay_saved)

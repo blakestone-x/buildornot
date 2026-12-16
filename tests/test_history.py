@@ -27,6 +27,35 @@ class HistoryTests(unittest.TestCase):
             status = bon.main(["--history", *args])
         return status, output.getvalue(), errors.getvalue()
 
+    def test_needs_search_finds_incomplete_coverage_before_limit_after_grouping(self):
+        self.runs.mkdir()
+        for day, (idea, coverage) in enumerate([
+            ("Bike map", "not run"), ("Train map", "failed"), ("City map", "partial"),
+            ("Bus map", "failed"), ("BUS MAP", "complete"), ("Legacy map", None),
+            ("Unknown map", "unknown"), ("Walk map", "complete"),
+        ], 1):
+            record = {"request": {"state": {"idea": idea}}, "verdict": "MAYBE",
+                      "strength": "held back", "composite": 0.8, "queries": ["OMITTED"]}
+            if coverage is not None:
+                record["search_status"] = coverage
+            record["evidence_sha256"] = bon.evidence_digest(record)
+            (self.runs / f"2026010{day}-120000-1234abcd.json").write_text(json.dumps(record), encoding="utf-8")
+        args = ["--needs-search", "--filter", "map", "--verdict", "maybe", "--needs-outcome"]
+        status, output, errors = self.history(*args, "--latest-per-idea", "--limit", "2", "--json")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual([row["idea"] for row in json.loads(output)], ["City map", "Train map"])
+        self.assertNotIn("OMITTED", output)
+        self.assertEqual([row["idea"] for row in json.loads(self.history(*args, "--json")[1])],
+                         ["Bus map", "City map", "Train map", "Bike map"])
+        self.assertEqual(self.history("--needs-search", "--filter", "Walk map")[1], "No matching saved runs.\n")
+
+    def test_needs_search_requires_history(self):
+        for mode in (["idea"], ["--replay", "-"]):
+            errors = io.StringIO()
+            with self.assertRaises(SystemExit), redirect_stderr(errors):
+                bon.main([*mode, "--needs-search"])
+            self.assertIn("--needs-search requires --history", errors.getvalue())
+
     def test_needs_outcome_filters_before_limit_without_disclosing_notes(self):
         self.runs.mkdir()
         for day, outcome in enumerate((None, None, "  ", [], {}, False, 0, "OMITTED", {"notes": "OMITTED"})):

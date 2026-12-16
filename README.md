@@ -108,6 +108,12 @@ applies the limit. A later MAYBE or a recorded outcome on the latest run keeps a
 off this list. Grouping uses the full idea text with the same normalization as `--filter`,
 even if the builder or audience changed. Omit `--latest-per-idea` to see individual runs.
 
+To find MAYBEs worth another prior-art search, try
+`buildornot --history --latest-per-idea --verdict maybe --needs-search`.
+This lists runs marked `partial`, `failed` or `not run`, not runs with missing or unknown
+search status. A newer complete search hides an older failure with `--latest-per-idea`.
+The filter applies before the limit. Neither history nor replay runs a new search.
+
 To rescore a run, copy its filename from history (the `file` field in JSON):
 
 ```sh
