@@ -169,6 +169,18 @@ STOPWORDS = set(
 # ---------------------------------------------------------------- HTTP
 
 
+class DuplicateJsonKey(ValueError):
+    """An API response or saved run contains repeated JSON fields."""
+
+
+def unique_fields(pairs: list[tuple[str, Any]]) -> Json:
+    # Check every object before JSON decoding can silently discard earlier answers.
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise DuplicateJsonKey
+    return fields
+
+
 class HttpError(Exception):
     def __init__(self, status: int, detail: str):
         super().__init__(f"HTTP {status}: {detail}" if status else detail)
@@ -192,7 +204,7 @@ def request_json(url: str, *, body: Json | None = None, headers: dict[str, str] 
             req.add_unredirected_header("Authorization", auth)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as response:
-                parsed = json.load(response)
+                parsed = json.load(response, object_pairs_hook=unique_fields)
         except urllib.error.HTTPError as exc:
             if exc.code in (429, 500, 502, 503, 504) and attempt < retries:
                 time.sleep(1.5 * (attempt + 1))
@@ -202,6 +214,8 @@ def request_json(url: str, *, body: Json | None = None, headers: dict[str, str] 
             except (OSError, http.client.HTTPException):
                 detail = exc.reason if isinstance(exc.reason, str) else ""
             raise HttpError(exc.code, detail) from exc
+        except DuplicateJsonKey as exc:
+            raise HttpError(0, "Duplicate JSON key in response") from exc
         except ValueError as exc:  # a 200 that isn't JSON: proxy page, captive portal, outage page
             raise HttpError(0, "the response wasn't JSON") from exc
         except (OSError, http.client.HTTPException) as exc:  # URLError, timeouts, resets, dropped connections
@@ -861,18 +875,7 @@ def valid_saved_score(score: object) -> TypeGuard[int | float]:
     return isinstance(score, (int, float)) and not isinstance(score, bool) and -OVERLAP_PENALTY <= score <= 1
 
 
-class DuplicateRunKey(ValueError):
-    """A saved or edited run contains conflicting JSON fields."""
-
-
 def parse_run(text: str) -> Json:
-    # Check every object before JSON decoding can silently discard earlier answers.
-    def unique_fields(pairs: list[tuple[str, Any]]) -> Json:
-        fields = dict(pairs)
-        if len(fields) != len(pairs):
-            raise DuplicateRunKey
-        return fields
-
     return json.loads(text, object_pairs_hook=unique_fields)
 
 
@@ -1002,7 +1005,7 @@ def replay(path: Path | None, *, what_if: bool = False, compare: bool = False) -
     except OSError as exc:
         source = "standard input" if path is None else "replay file"
         raise BuildOrNotError(f"Cannot read {source}: {exc.strerror}") from exc
-    except DuplicateRunKey as exc:
+    except DuplicateJsonKey as exc:
         raise BuildOrNotError("Duplicate JSON key in run. Keep only one value per field before replaying.") from exc
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise BuildOrNotError("Invalid or incomplete run. Use a full saved run, not a --history summary.") from exc

@@ -402,6 +402,27 @@ class HttpTests(unittest.TestCase):
         sleep.start()
         self.addCleanup(sleep.stop)
 
+    def test_conflicting_jev_answer_cannot_issue_or_save_a_verdict(self) -> None:
+        # Last-key-wins would silently erase a near-certain deal-breaker.
+        body = json.dumps({"answers": answers(STRONG)}).replace('"noul": 0.05', '"noul": 0.99, "noul": 0.05', 1)
+        replies = [FakeResponse(b'{"items":[]}'), FakeResponse(b'{"hits":[]}'), FakeResponse(body.encode())]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(bon.urllib.request, "urlopen", side_effect=replies) as request, \
+                mock.patch.object(bon, "api_key", return_value="fake"), mock.patch.object(bon, "save_run") as save, \
+                redirect_stdout(out), redirect_stderr(err):
+            status = bon.main(["A maintenance calendar for shipping containers", "--search", "calendar", "--json"])
+        self.assertEqual(status, 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("Duplicate JSON key", err.getvalue())
+        self.assertEqual(request.call_count, 3)
+        save.assert_not_called()
+
+    def test_duplicate_search_fields_are_not_complete_coverage(self) -> None:
+        replies = [FakeResponse(b'{"items":[{}],"items":[]}'), FakeResponse(b'{"hits":[]}')]
+        with mock.patch.object(bon.urllib.request, "urlopen", side_effect=replies):
+            found, status = bon.find_prior_art(["calendar"], [])
+        self.assertEqual((found, status), ([], "partial"))
+
     def test_non_json_body_is_an_http_error(self) -> None:
         with mock.patch.object(bon.urllib.request, "urlopen", return_value=FakeResponse(b"<html>502</html>")):
             with self.assertRaisesRegex(bon.HttpError, "wasn't JSON"):

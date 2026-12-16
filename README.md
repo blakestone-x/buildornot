@@ -157,6 +157,9 @@ Changing `outcome` or a saved verdict doesn't affect this check.
 When editing a run, replace the old value rather than adding a second copy of
 the same key. History skips files with duplicate JSON keys, and replay rejects
 them even with `--what-if` so it never silently chooses between two answers.
+The same check applies to API responses. Duplicate keys count as a failed
+search for that source or, in the final judgment, stop the run before a
+verdict is issued or saved.
 
 - **Matched** means the checksum agrees, not that the evidence is authentic.
   Anyone editing the file can replace the checksum.
