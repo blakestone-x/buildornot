@@ -922,9 +922,11 @@ def parse_run(text: str) -> Json:
 
 def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
                 limit: int = DEFAULT_HISTORY_LIMIT, needs_outcome: bool = False,
-                latest_per_idea: bool = False, needs_search: bool = False) -> tuple[list[Json], int]:
+                latest_per_idea: bool = False, needs_search: bool = False,
+                audience_filter: str = "") -> tuple[list[Json], int]:
     """Return the newest matching summaries without rescoring or relying on modification times."""
     needle = history_key(idea_filter)
+    audience_needle = history_key(audience_filter)
     runs = HOME / "runs"
     files: list[tuple[str, str, str, int, Path]] = []
     try:
@@ -952,7 +954,8 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
             # Don't pair edited evidence with the original decision.
             if "evidence_sha256" in record and record["evidence_sha256"] != evidence_digest(record):
                 raise ValueError
-            idea = record["request"]["state"]["idea"]
+            state = record["request"]["state"]
+            idea = state["idea"]
             verdict, strength, score = record["verdict"], record["strength"], record["composite"]
             if not (isinstance(idea, str) and isinstance(strength, str)
                     and verdict in HISTORY_VERDICTS.values() and valid_saved_score(score)):
@@ -960,6 +963,13 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             skipped += 1
             continue
+        if audience_needle:
+            audience = state.get("for_whom")
+            if not isinstance(audience, str):
+                continue
+            audience_key = history_key(audience)
+            if audience_key == "not stated" or audience_needle not in audience_key:
+                continue
         if latest_per_idea or needle:
             key = history_key(idea)
             if needle and needle not in key:
@@ -1097,14 +1107,16 @@ def print_replay(path: Path | None, as_json: bool, *, what_if: bool = False, com
 
 def print_history(as_json: bool, idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
                   limit: int = DEFAULT_HISTORY_LIMIT, needs_outcome: bool = False,
-                  latest_per_idea: bool = False, needs_search: bool = False) -> None:
+                  latest_per_idea: bool = False, needs_search: bool = False,
+                  audience_filter: str = "") -> None:
     rows, skipped = recent_runs(idea_filter, verdict_filter=verdict_filter, limit=limit,
-                                needs_outcome=needs_outcome, latest_per_idea=latest_per_idea, needs_search=needs_search)
+                                needs_outcome=needs_outcome, latest_per_idea=latest_per_idea,
+                                needs_search=needs_search, audience_filter=audience_filter)
     if skipped:
         print(f"buildornot: Skipped {skipped} unreadable or invalid saved run(s).", file=sys.stderr)
     if as_json:
         print(json.dumps(rows, indent=2))
-    elif not rows and (idea_filter or verdict_filter or needs_outcome or needs_search):
+    elif not rows and (idea_filter or verdict_filter or needs_outcome or needs_search or audience_filter):
         print("No matching saved runs.")
     elif not rows:
         print("No readable saved runs." if skipped else "No saved runs.")
@@ -1124,6 +1136,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("idea", nargs="?", help="the idea, in a sentence or two")
     parser.add_argument("--filter", dest="idea_filter", metavar="TEXT", type=str.strip,
                         help="match saved idea text case-insensitively before applying the limit (requires --history)")
+    parser.add_argument("--audience", metavar="TEXT", type=str.strip,
+                        help="match the recorded audience/use case before grouping (requires --history)")
     parser.add_argument("--verdict", type=str.lower, choices=HISTORY_VERDICTS,
                         help="match the original saved verdict before applying the limit (requires --history)")
     parser.add_argument("--latest-per-idea", action="store_true",
@@ -1159,6 +1173,11 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--filter requires --history")
         if not args.idea_filter:
             parser.error("--filter requires nonblank text")
+    if args.audience is not None:
+        if not args.history:
+            parser.error("--audience requires --history")
+        if not args.audience:
+            parser.error("--audience requires nonblank text")
     if args.verdict and not args.history:
         parser.error("--verdict requires --history")
     if args.latest_per_idea and not args.history:
@@ -1177,7 +1196,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.what_if and not replaying:
         parser.error("--what-if requires --replay or --replay-saved")
     if (args.history or replaying) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
-        parser.error("--history can only be combined with --filter, --verdict, --latest-per-idea, --needs-outcome, --needs-search, --limit and --json" if args.history else
+        parser.error("--history can only be combined with --filter, --audience, --verdict, --latest-per-idea, --needs-outcome, --needs-search, --limit and --json" if args.history else
                      "Replay can only be combined with --json, --compare and --what-if")
 
     try:
@@ -1185,7 +1204,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.history:
                 print_history(args.json, args.idea_filter or "", verdict_filter=HISTORY_VERDICTS.get(args.verdict),
                               limit=args.limit or DEFAULT_HISTORY_LIMIT, needs_outcome=args.needs_outcome,
-                              latest_per_idea=args.latest_per_idea, needs_search=args.needs_search)
+                              latest_per_idea=args.latest_per_idea, needs_search=args.needs_search,
+                              audience_filter=args.audience or "")
             else:
                 if args.replay_saved:
                     path = saved_run_path(args.replay_saved)

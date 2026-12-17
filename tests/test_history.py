@@ -291,6 +291,49 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
         self.assertFalse(self.runs.exists())
 
+    def test_audience_filters_before_grouping_and_limit_without_changing_json(self):
+        self.runs.mkdir()
+        for day, (idea, audience, verdict) in enumerate([
+            ("Gallery map", "Café students", "BUILD"),
+            ("Transit map", "Café students", "BUILD"),
+            ("GALLERY MAP", "Cafe\u0301 students", "MAYBE"),
+            ("Gallery map", "Museum staff", "BUILD"),
+            ("Campus map", "not stated", "BUILD"),
+            ("Shopping map", None, "BUILD"),
+        ], 1):
+            state = {"idea": idea}
+            if audience is not None:
+                state["for_whom"] = audience
+            record = {"request": {"state": state}, "verdict": verdict,
+                      "strength": "clear", "composite": 0.9}
+            record["evidence_sha256"] = bon.evidence_digest(record)
+            (self.runs / f"202601{day:02}-120000-1234abcd.json").write_text(
+                json.dumps(record), encoding="utf-8")
+        flags = ("--filter", "map", "--latest-per-idea", "--json", "--limit", "1")
+        status, output, errors = self.history(*flags, "--audience", "CAFÉ\tSTUDENTS")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual(json.loads(output), [{
+            "file": "20260103-120000-1234abcd.json", "idea": "GALLERY MAP",
+            "verdict": "MAYBE", "strength": "clear", "composite": 0.9,
+        }])
+        self.assertEqual(json.loads(self.history(*flags, "--audience", "students",
+                                                 "--verdict", "build")[1])[0]["idea"], "Transit map")
+        self.assertEqual(json.loads(self.history(*flags)[1])[0]["idea"], "Shopping map")
+        self.assertEqual(self.history("--audience", "not stated"), (0, "No matching saved runs.\n", ""))
+
+    def test_audience_rejects_other_modes_and_blank_text(self):
+        for args, diagnostic in [
+            (["idea", "--audience", "staff"], "--audience requires --history"),
+            (["--replay", "-", "--audience", "staff"], "--audience requires --history"),
+            (["--history", "--audience", " \t "], "--audience requires nonblank text"),
+        ]:
+            errors = io.StringIO()
+            with self.subTest(args=args), redirect_stderr(errors), self.assertRaises(SystemExit) as failure:
+                bon.main(args)
+            self.assertEqual(failure.exception.code, 2)
+            self.assertIn(diagnostic, errors.getvalue())
+        self.assertFalse(self.runs.exists())
+
     def test_filter_no_matches(self):
         self.assertEqual(self.history("--filter", "missing"), (0, "No matching saved runs.\n", ""))
         self.assertEqual(json.loads(self.history("--filter", "missing", "--json")[1]), [])

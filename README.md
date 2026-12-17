@@ -113,6 +113,19 @@ applies the limit. A later MAYBE or a recorded outcome on the latest run keeps a
 off this list. Grouping uses the full idea text with the same normalization as `--filter`,
 even if the builder or audience changed. Omit `--latest-per-idea` to see individual runs.
 
+To review the same idea for a particular audience, add `--audience TEXT`:
+
+```sh
+buildornot --history --audience "first-year students" --latest-per-idea --limit 5
+```
+
+It searches the recorded `--for` audience/use case with the same matching rules
+as `--filter`. Runs without a stated audience do not match. The audience filter
+applies before grouping and the limit, so a newer run for a different audience
+doesn't hide an older match. Within the chosen audience, the newest matching
+run still determines the verdict/outcome filters. Neither text nor JSON output
+adds the recorded audience.
+
 To find MAYBEs worth another prior-art search, try
 `buildornot --history --latest-per-idea --verdict maybe --needs-search`.
 This lists runs marked `partial`, `failed` or `not run`, not runs with missing or unknown
