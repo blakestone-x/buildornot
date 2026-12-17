@@ -9,7 +9,8 @@ import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, Mapping
 from unittest import mock
@@ -1203,6 +1204,98 @@ class StorageTests(unittest.TestCase):
             with mock.patch.object(bon, "HOME", Path(home)), mock.patch.object(Path, "cwd", return_value=Path(home)):
                 with self.assertRaisesRegex(bon.BuildOrNotError, "TYPESAFE_API_KEY"):
                     bon.api_key()
+
+    def test_cli_write_failure_removes_only_the_partial_run_and_preserves_verdict(self) -> None:
+        real_open = Path.open
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(bon, "HOME", Path(home)):
+            runs = Path(home, "runs")
+            runs.mkdir()
+            prior = runs / "20260101-000000-12345678.json"
+            prior.write_text('{"outcome": "shipped"}', encoding="utf-8")
+            observed: list[Path] = []
+
+            class PartialWrite:
+                def __init__(self, f: Any) -> None:
+                    self.f = f
+
+                def __enter__(self) -> PartialWrite:
+                    return self
+
+                def __exit__(self, *exc: Any) -> None:
+                    self.f.close()
+
+                def fileno(self) -> int:
+                    return self.f.fileno()
+
+                def write(self, payload: str) -> int:
+                    self.f.write(payload[:15])
+                    self.f.flush()
+                    raise OSError("simulated disk full")
+
+            def broken_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+                f = real_open(path, *args, **kwargs)
+                if args and args[0] == "x":
+                    observed.append(path)
+                    return PartialWrite(f)
+                return f
+
+            def cli() -> tuple[str, str]:
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with mock.patch.object(bon, "request_json", side_effect=[{"items": []}, {"hits": []}]), \
+                        mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG)}), \
+                        redirect_stdout(stdout), redirect_stderr(stderr):
+                    self.assertEqual(bon.main(["A Markdown to PDF converter for notes", "--search", "pdf", "--json"]), 0)
+                return stdout.getvalue(), stderr.getvalue()
+
+            with mock.patch.object(Path, "open", broken_open):
+                output, errors = cli()
+            self.assertEqual(len(observed), 1)
+            self.assertFalse(observed[0].exists(), "a failed write must not leave a partial receipt")
+            self.assertEqual(list(runs.iterdir()), [prior])
+            self.assertEqual(json.loads(output)["verdict"], "BUILD")
+            self.assertIn("Could not save this run", errors)
+
+            output, errors = cli()
+            self.assertNotIn("Could not save this run", errors)
+            saved, = set(runs.iterdir()) - {prior}
+            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), json.loads(output))
+            self.assertEqual(prior.read_text(encoding="utf-8"), '{"outcome": "shipped"}')
+
+    def test_save_failure_does_not_remove_a_replacement_file(self) -> None:
+        real_open = Path.open
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(bon, "HOME", Path(home)):
+            runs = Path(home, "runs")
+            parked = Path(home, "original")
+            replacement = '{"outcome":"recovered"}'
+
+            @contextmanager
+            def replaced_on_close(path: Path, *args: Any, **kwargs: Any) -> Any:
+                with real_open(path, *args, **kwargs) as f:
+                    yield f
+                path.rename(parked)
+                with real_open(path, "x", encoding="utf-8") as f:
+                    f.write(replacement)
+                raise OSError("simulated close failure")
+
+            record = {"request": {"state": {"idea": "receipt"}}, "outcome": None}
+            # save_run calls fileno on the actual open handle. Closing fails
+            # after another actor has moved that inode away from its old name.
+            with mock.patch.object(Path, "open", replaced_on_close):
+                self.assertIsNone(bon.save_run(record))
+            saved, = runs.iterdir()
+            self.assertEqual(saved.read_text(encoding="utf-8"), replacement)
+            self.assertEqual(json.loads(parked.read_text(encoding="utf-8")), record)
+
+    def test_concurrent_receipts_with_same_name_never_overwrite(self) -> None:
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(bon, "HOME", Path(home)), \
+                mock.patch.object(bon.time, "strftime", return_value="20260101-000000"):
+            records = [{"request": {"state": {"idea": "same"}}, "outcome": i} for i in range(8)]
+            with ThreadPoolExecutor(max_workers=len(records)) as pool:
+                results = list(pool.map(bon.save_run, records))
+            self.assertEqual(len(set(results)), len(records))
+            for path, record in zip(results, records):
+                assert path is not None
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")), record)
 
     def test_saving_twice_never_overwrites(self) -> None:
         record = {"request": {"state": {"idea": "same"}}, "outcome": None}

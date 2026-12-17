@@ -861,6 +861,7 @@ def evidence_digest(record: Json) -> str:
 def save_run(record: Json) -> Path | None:
     """Write a new file per run; never overwrite, since a saved run may hold a filled-in outcome."""
     digest = hashlib.sha256(json.dumps(record["request"], sort_keys=True).encode()).hexdigest()[:8]
+    payload = json.dumps(record, indent=2)
     try:
         runs = HOME / "runs"
         runs.mkdir(parents=True, exist_ok=True)
@@ -868,11 +869,25 @@ def save_run(record: Json) -> Path | None:
         for n in range(100):
             path = runs / f"{stamp}-{digest}{f'-{n}' if n else ''}.json"
             try:
-                with path.open("x", encoding="utf-8") as f:
-                    f.write(json.dumps(record, indent=2))
-                return path
+                f = path.open("x", encoding="utf-8")
             except FileExistsError:
                 continue
+            created = None
+            try:
+                with f as stream:
+                    # Keep the identity from the open handle, not a path
+                    # lookup that could see a different file after failure.
+                    created = os.fstat(stream.fileno())
+                    stream.write(payload)
+            except (OSError, KeyboardInterrupt):
+                try:
+                    if (created is not None and created.st_ino
+                            and os.path.samestat(created, path.lstat())):
+                        path.unlink()
+                except OSError:
+                    pass  # preserve the original save failure
+                raise
+            return path
         return None
     except OSError:
         return None  # saving is a convenience; never fail the verdict over it
