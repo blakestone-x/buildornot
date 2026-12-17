@@ -86,6 +86,16 @@ and collision suffix break ties deterministically, but cannot recover exact orde
 adjustments can also affect the order. JSON output
 includes only the filename, idea text, original verdict, strength and composite score. It still
 contains your ideas. Invalid run files are skipped with a warning on stderr.
+To order new receipts across time-zone changes or a repeated daylight-saving hour,
+use `buildornot --history --utc-only`. New saves record `saved_at_utc` from the
+same clock sample as their filename. This option sorts by that UTC timestamp
+before grouping or applying the limit and includes it in text and JSON.
+Receipts without a valid UTC timestamp are excluded and counted on stderr; no
+legacy offset is inferred. Default history keeps its original filename order
+and output fields. Old filenames still replay. The timestamp is stored only
+in the on-disk receipt, not in normal live or replay JSON output. It is local
+clock metadata, not part of the evidence checksum or proof of when a run occurred.
+
 History and `--replay --compare` both reject scores outside −0.08 to 1.00. The overlap penalty
 can push a valid score slightly below zero. Invalid scores don’t count toward the history limit.
 History skips runs with a mismatched evidence checksum so an edited idea won't inherit the old

@@ -20,7 +20,9 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, TypeGuard
 
@@ -862,12 +864,14 @@ def evidence_digest(record: Json) -> str:
 def save_run(record: Json) -> Path | None:
     """Write a new file per run; never overwrite, since a saved run may hold a filled-in outcome."""
     digest = hashlib.sha256(json.dumps(record["request"], sort_keys=True).encode()).hexdigest()[:8]
-    payload = json.dumps(record, indent=2)
     try:
         runs = HOME / "runs"
         runs.mkdir(parents=True, exist_ok=True)
         second, fraction = divmod(time.time_ns(), NANOSECONDS_PER_SECOND)
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(second)) + f".{fraction:09d}"
+        utc = datetime.fromtimestamp(second, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        saved_at = f"{utc}.{fraction:09d}Z"
+        payload = json.dumps({**record, "saved_at_utc": saved_at}, indent=2)
         for n in range(100):
             path = runs / f"{stamp}-{digest}{f'-{n}' if n else ''}.json"
             try:
@@ -920,10 +924,22 @@ def parse_run(text: str) -> Json:
     return json.loads(text, object_pairs_hook=unique_fields)
 
 
+def utc_stamp(value: object) -> str:
+    if isinstance(value, str) and re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9}Z", value
+    ):
+        try:
+            datetime.fromisoformat(value[:19])
+            return value
+        except ValueError:
+            pass
+    return ""
+
+
 def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
                 limit: int = DEFAULT_HISTORY_LIMIT, needs_outcome: bool = False,
                 latest_per_idea: bool = False, needs_search: bool = False,
-                audience_filter: str = "") -> tuple[list[Json], int]:
+                audience_filter: str = "", utc_only: bool = False) -> tuple[list[Json], int, int]:
     """Return the newest matching summaries without rescoring or relying on modification times."""
     needle = history_key(idea_filter)
     audience_needle = history_key(audience_filter)
@@ -938,62 +954,76 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
                 files.append((match["second"], match["fraction"] or "", match["digest"],
                               int(match["collision"] or 0), path))
     except FileNotFoundError:
-        return [], 0
+        return [], 0, 0
     except OSError as exc:
         raise BuildOrNotError(f"Cannot list saved runs in {runs}: {exc.strerror}") from exc
 
-    rows: list[Json] = []
-    seen: set[str] = set()
-    skipped = 0
-    for *_, path in sorted(files, reverse=True):
-        try:
-            if not path.is_file():
+    skipped = undated = 0
+
+    def matching() -> Iterator[tuple[str, str, bool, Json]]:
+        nonlocal skipped, undated
+        for *_, path in sorted(files, reverse=True):
+            try:
+                if not path.is_file():
+                    raise ValueError
+                record = parse_run(path.read_text(encoding="utf-8-sig"))
+                # Don't pair edited evidence with the original decision.
+                if "evidence_sha256" in record and record["evidence_sha256"] != evidence_digest(record):
+                    raise ValueError
+                state = record["request"]["state"]
+                idea = state["idea"]
+                verdict, strength, score = record["verdict"], record["strength"], record["composite"]
+                if not (isinstance(idea, str) and isinstance(strength, str)
+                        and verdict in HISTORY_VERDICTS.values() and valid_saved_score(score)):
+                    raise ValueError
+            except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
                 skipped += 1
                 continue
-            record = parse_run(path.read_text(encoding="utf-8-sig"))
-            # Don't pair edited evidence with the original decision.
-            if "evidence_sha256" in record and record["evidence_sha256"] != evidence_digest(record):
-                raise ValueError
-            state = record["request"]["state"]
-            idea = state["idea"]
-            verdict, strength, score = record["verdict"], record["strength"], record["composite"]
-            if not (isinstance(idea, str) and isinstance(strength, str)
-                    and verdict in HISTORY_VERDICTS.values() and valid_saved_score(score)):
-                raise ValueError
-        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
-            skipped += 1
-            continue
-        if audience_needle:
-            audience = state.get("for_whom")
-            if not isinstance(audience, str):
+            stamp = utc_stamp(record.get("saved_at_utc")) if utc_only else ""
+            if utc_only and not stamp:
+                undated += 1
                 continue
-            audience_key = history_key(audience)
-            if audience_key == "not stated" or audience_needle not in audience_key:
-                continue
-        if latest_per_idea or needle:
-            key = history_key(idea)
+            if audience_needle:
+                audience = state.get("for_whom")
+                if not isinstance(audience, str):
+                    continue
+                audience_key = history_key(audience)
+                if audience_key == "not stated" or audience_needle not in audience_key:
+                    continue
+            key = history_key(idea) if latest_per_idea or needle else ""
             if needle and needle not in key:
                 continue
-            if latest_per_idea:
-                # A newer decision or recorded outcome must suppress older matches.
-                if key in seen:
-                    continue
-                seen.add(key)
-        if verdict_filter and verdict != verdict_filter:
-            continue
-        if needs_search and record.get("search_status") not in ("partial", "failed", "not run"):
-            continue
-        if needs_outcome:
-            outcome = record.get("outcome")
-            # False and 0 can be meaningful measurements.
-            if isinstance(outcome, str):
-                outcome = outcome.strip()
-            if outcome not in (None, "", [], {}):
+            eligible = (not verdict_filter or verdict == verdict_filter) and (
+                not needs_search or record.get("search_status") in ("partial", "failed", "not run")
+            )
+            if eligible and needs_outcome:
+                outcome = record.get("outcome")
+                # False and 0 can be meaningful measurements.
+                if isinstance(outcome, str):
+                    outcome = outcome.strip()
+                eligible = outcome in (None, "", [], {})
+            row = {"file": path.name, "idea": idea, "verdict": verdict, "strength": strength, "composite": score}
+            yield stamp, key, eligible, row
+
+    runs_in_order = matching()
+    # Python's stable sort retains the existing filename tie-break convention.
+    entries = sorted(runs_in_order, key=lambda item: item[0], reverse=True) if utc_only else runs_in_order
+    rows: list[Json] = []
+    seen: set[str] = set()
+    for stamp, key, eligible, row in entries:
+        if latest_per_idea:
+            # A newer decision or recorded outcome must suppress older matches.
+            if key in seen:
                 continue
-        rows.append({"file": path.name, "idea": idea, "verdict": verdict, "strength": strength, "composite": score})
+            seen.add(key)
+        if not eligible:
+            continue
+        if utc_only:
+            row["saved_at_utc"] = stamp
+        rows.append(row)
         if len(rows) == limit:
             break
-    return rows, skipped
+    return rows, skipped, undated
 
 
 def saved_run_path(name: str) -> Path:
@@ -1108,15 +1138,17 @@ def print_replay(path: Path | None, as_json: bool, *, what_if: bool = False, com
 def print_history(as_json: bool, idea_filter: str = "", *, verdict_filter: VerdictName | None = None,
                   limit: int = DEFAULT_HISTORY_LIMIT, needs_outcome: bool = False,
                   latest_per_idea: bool = False, needs_search: bool = False,
-                  audience_filter: str = "") -> None:
-    rows, skipped = recent_runs(idea_filter, verdict_filter=verdict_filter, limit=limit,
+                  audience_filter: str = "", utc_only: bool = False) -> None:
+    rows, skipped, undated = recent_runs(idea_filter, verdict_filter=verdict_filter, limit=limit,
                                 needs_outcome=needs_outcome, latest_per_idea=latest_per_idea,
-                                needs_search=needs_search, audience_filter=audience_filter)
+                                needs_search=needs_search, audience_filter=audience_filter, utc_only=utc_only)
     if skipped:
         print(f"buildornot: Skipped {skipped} unreadable or invalid saved run(s).", file=sys.stderr)
+    if undated:
+        print(f"buildornot: Excluded {undated} saved run(s) without a valid UTC timestamp.", file=sys.stderr)
     if as_json:
         print(json.dumps(rows, indent=2))
-    elif not rows and (idea_filter or verdict_filter or needs_outcome or needs_search or audience_filter):
+    elif not rows and (idea_filter or verdict_filter or needs_outcome or needs_search or audience_filter or utc_only):
         print("No matching saved runs.")
     elif not rows:
         print("No readable saved runs." if skipped else "No saved runs.")
@@ -1124,6 +1156,8 @@ def print_history(as_json: bool, idea_filter: str = "", *, verdict_filter: Verdi
         print(f"Saved runs in {HOME / 'runs'}:")
         for row in rows:
             print(f"  {row['file']}  {row['verdict']} ({row['strength']})  {row['composite']:.2f}")
+            if utc_only:
+                print(f"    Saved UTC: {row['saved_at_utc']}")
             print(f"    {row['idea']}")
 
 
@@ -1146,6 +1180,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="find partial, failed or skipped prior-art searches (requires --history)")
     parser.add_argument("--needs-outcome", action="store_true",
                         help="show only saved runs with no outcome recorded (requires --history)")
+    parser.add_argument("--utc-only", action="store_true",
+                        help="show only dated runs in UTC order (requires --history)")
     parser.add_argument("--limit", type=int, metavar="N",
                         help=f"show up to N matching runs (default: {DEFAULT_HISTORY_LIMIT}; requires --history)")
     parser.add_argument("--compare", action="store_true",
@@ -1186,6 +1222,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--needs-search requires --history")
     if args.needs_outcome and not args.history:
         parser.error("--needs-outcome requires --history")
+    if args.utc_only and not args.history:
+        parser.error("--utc-only requires --history")
     if args.limit is not None:
         if not args.history:
             parser.error("--limit requires --history")
@@ -1196,7 +1234,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.what_if and not replaying:
         parser.error("--what-if requires --replay or --replay-saved")
     if (args.history or replaying) and (args.for_whom or args.builder or args.search is not None or args.md or args.no_save):
-        parser.error("--history can only be combined with --filter, --audience, --verdict, --latest-per-idea, --needs-outcome, --needs-search, --limit and --json" if args.history else
+        parser.error("--history can only be combined with --filter, --audience, --verdict, --latest-per-idea, --needs-outcome, --needs-search, --utc-only, --limit and --json" if args.history else
                      "Replay can only be combined with --json, --compare and --what-if")
 
     try:
@@ -1205,7 +1243,7 @@ def main(argv: list[str] | None = None) -> int:
                 print_history(args.json, args.idea_filter or "", verdict_filter=HISTORY_VERDICTS.get(args.verdict),
                               limit=args.limit or DEFAULT_HISTORY_LIMIT, needs_outcome=args.needs_outcome,
                               latest_per_idea=args.latest_per_idea, needs_search=args.needs_search,
-                              audience_filter=args.audience or "")
+                              audience_filter=args.audience or "", utc_only=args.utc_only)
             else:
                 if args.replay_saved:
                     path = saved_run_path(args.replay_saved)

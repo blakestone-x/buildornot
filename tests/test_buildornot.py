@@ -1239,12 +1239,12 @@ class StorageTests(unittest.TestCase):
                     return PartialWrite(f)
                 return f
 
-            def cli() -> tuple[str, str]:
+            def cli(*flags: str) -> tuple[str, str]:
                 stdout, stderr = io.StringIO(), io.StringIO()
                 with mock.patch.object(bon, "request_json", side_effect=[{"items": []}, {"hits": []}]), \
                         mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG)}), \
                         redirect_stdout(stdout), redirect_stderr(stderr):
-                    self.assertEqual(bon.main(["A Markdown to PDF converter for notes", "--search", "pdf", "--json"]), 0)
+                    self.assertEqual(bon.main(["A Markdown to PDF converter for notes", "--search", "pdf", "--json", *flags]), 0)
                 return stdout.getvalue(), stderr.getvalue()
 
             with mock.patch.object(Path, "open", broken_open):
@@ -1258,8 +1258,28 @@ class StorageTests(unittest.TestCase):
             output, errors = cli()
             self.assertNotIn("Could not save this run", errors)
             saved, = set(runs.iterdir()) - {prior}
-            self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), json.loads(output))
+            without_save, errors = cli("--no-save")
+            self.assertNotIn("Could not save this run", errors)
+            self.assertEqual(output, without_save)
+            self.assertEqual(set(runs.iterdir()), {prior, saved})
+            stdout_record = json.loads(output)
+            self.assertNotIn("saved_at_utc", stdout_record)
+            disk_record = json.loads(saved.read_text(encoding="utf-8"))
+            self.assertEqual(set(disk_record) - set(stdout_record), {"saved_at_utc"})
+            self.assertTrue(bon.utc_stamp(disk_record.pop("saved_at_utc")))
+            self.assertEqual(disk_record, stdout_record)
             self.assertEqual(prior.read_text(encoding="utf-8"), '{"outcome": "shipped"}')
+
+            bare = Path(home) / "stdout-copy.json"
+            bare.write_text(output, encoding="utf-8")
+            replayed = []
+            for mode in (["--replay-saved", saved.name], ["--replay", str(bare)]):
+                replay_stdout = io.StringIO()
+                with redirect_stdout(replay_stdout):
+                    self.assertEqual(bon.main([*mode, "--compare", "--json"]), 0)
+                replayed.append(replay_stdout.getvalue())
+            self.assertEqual(replayed[0], replayed[1])
+            self.assertNotIn("saved_at_utc", json.loads(replayed[0]))
 
     def test_save_failure_does_not_remove_a_replacement_file(self) -> None:
         real_open = Path.open
@@ -1284,7 +1304,9 @@ class StorageTests(unittest.TestCase):
                 self.assertIsNone(bon.save_run(record))
             saved, = runs.iterdir()
             self.assertEqual(saved.read_text(encoding="utf-8"), replacement)
-            self.assertEqual(json.loads(parked.read_text(encoding="utf-8")), record)
+            parked_record = json.loads(parked.read_text(encoding="utf-8"))
+            self.assertTrue(bon.utc_stamp(parked_record.pop("saved_at_utc")))
+            self.assertEqual(parked_record, record)
 
     def test_same_second_revisit_uses_newest_verdict_before_history_filters(self) -> None:
         idea = "Watercolor gallery map"
@@ -1341,7 +1363,10 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(names, [names[0], *(f"{names[0]}-{n}" for n in range(1, len(records)))])
             for path, record in zip(results, records):
                 assert path is not None
-                self.assertEqual(json.loads(path.read_text(encoding="utf-8")), record)
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(saved.pop("saved_at_utc"), "2026-01-01T00:00:00.000000000Z")
+                self.assertEqual(saved, record)
+                self.assertNotIn("saved_at_utc", record)
 
     def test_saving_twice_never_overwrites(self) -> None:
         record = {"request": {"state": {"idea": "same"}}, "outcome": None}

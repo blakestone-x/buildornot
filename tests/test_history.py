@@ -334,6 +334,42 @@ class HistoryTests(unittest.TestCase):
             self.assertIn(diagnostic, errors.getvalue())
         self.assertFalse(self.runs.exists())
 
+    def test_utc_only_sorts_repeated_hour_before_grouping_and_limits(self):
+        self.runs.mkdir()
+        fixtures = [
+            ("015500", "2026-11-01T06:55:00.000000001Z", "BUILD"),
+            ("010500", "2026-11-01T07:05:00.000000002Z", "MAYBE"),
+            ("013000", None, "DON'T BUILD"),
+            ("023000", "2026-11-31T08:30:00.000000000Z", "BUILD"),
+        ]
+        for clock, utc, verdict in fixtures:
+            record = {"request": {"state": {"idea": "Gallery map"}}, "verdict": verdict,
+                      "strength": "clear", "composite": 0.8}
+            if utc is not None:
+                record["saved_at_utc"] = utc
+            (self.runs / f"20261101-{clock}.000000000-1234abcd.json").write_text(
+                json.dumps(record), encoding="utf-8")
+        status, output, errors = self.history("--utc-only", "--json")
+        self.assertEqual(status, 0)
+        self.assertIn("Excluded 2 saved run(s)", errors)
+        self.assertEqual([row["saved_at_utc"] for row in json.loads(output)],
+                         [fixtures[1][1], fixtures[0][1]])
+        status, latest, _ = self.history("--utc-only", "--latest-per-idea", "--limit", "1", "--json")
+        self.assertEqual((status, json.loads(latest)[0]["verdict"]), (0, "MAYBE"))
+        self.assertEqual(self.history("--utc-only", "--latest-per-idea", "--verdict", "build", "--json")[1],
+                         "[]\n")
+        default = json.loads(self.history("--json")[1])
+        self.assertEqual([row["file"][9:15] for row in default], ["023000", "015500", "013000", "010500"])
+        self.assertNotIn("saved_at_utc", default[0])
+        self.assertIn("Saved UTC: 2026-11-01T07:05:00.000000002Z", self.history("--utc-only")[1])
+
+    def test_utc_only_requires_history(self):
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit) as failure:
+            bon.main(["--replay", "-", "--utc-only"])
+        self.assertEqual(failure.exception.code, 2)
+        self.assertIn("--utc-only requires --history", errors.getvalue())
+
     def test_filter_no_matches(self):
         self.assertEqual(self.history("--filter", "missing"), (0, "No matching saved runs.\n", ""))
         self.assertEqual(json.loads(self.history("--filter", "missing", "--json")[1]), [])
