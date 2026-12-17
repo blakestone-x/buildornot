@@ -379,6 +379,14 @@ class IncompleteResults(list[Candidate]):
     """Usable matches from an incomplete search, even if the list is empty."""
 
 
+def inconsistent_page(response: Json, count_key: str, received: int, limit: int) -> bool:
+    """Check the raw first page against an optional total, before filtering or deduplication."""
+    if count_key not in response:
+        return False
+    total = response[count_key]
+    return type(total) is not int or total < 0 or received != min(total, limit)
+
+
 def search_github(query: str, limit: int) -> list[Candidate]:
     headers = {"Accept": "application/vnd.github+json"}
     token = os.environ.get("GITHUB_TOKEN")
@@ -392,7 +400,8 @@ def search_github(query: str, limit: int) -> list[Candidate]:
     if not isinstance(items, list):
         raise HttpError(0, "expected an 'items' list in the search response")
     matches: list[Candidate] = []
-    incomplete = response.get("incomplete_results") is True
+    incomplete = (response.get("incomplete_results", False) is not False
+                  or inconsistent_page(response, "total_count", len(items), limit))
     for item in items:
         if not isinstance(item, dict):
             incomplete = True
@@ -416,11 +425,12 @@ def search_hn(query: str, limit: int) -> list[Candidate]:
     url = "https://hn.algolia.com/api/v1/search?" + urllib.parse.urlencode(
         {"query": query, "tags": "story", "hitsPerPage": limit}
     )
-    hits = request_json(url, retries=1).get("hits")
+    response = request_json(url, retries=1)
+    hits = response.get("hits")
     if not isinstance(hits, list):
         raise HttpError(0, "expected a 'hits' list in the search response")
     matches: list[Candidate] = []
-    incomplete = False
+    incomplete = inconsistent_page(response, "nbHits", len(hits), limit)
     for hit in hits:
         if not isinstance(hit, dict):
             continue

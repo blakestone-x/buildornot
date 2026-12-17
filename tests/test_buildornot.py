@@ -726,6 +726,10 @@ class OutputTests(unittest.TestCase):
     def test_cli_only_valid_empty_search_lists_allow_a_clear_build(self) -> None:
         for github, hn, status in (
             ({"items": []}, {"hits": []}, "complete"),
+            ({"items": [], "total_count": 0}, {"hits": [], "nbHits": 0}, "complete"),
+            ({"items": [], "total_count": 3}, {"hits": []}, "partial"),
+            ({"items": []}, {"hits": [], "nbHits": 9}, "partial"),
+            ({"items": [], "incomplete_results": "false"}, {"hits": []}, "partial"),
             ({"items": [None, {"full_name": "no/url"}]}, {"hits": []}, "partial"),
             ({"items": []}, {"hits": [False, {"title": "no locator"}]}, "partial"),
             ({}, {"hits": []}, "partial"),
@@ -747,6 +751,28 @@ class OutputTests(unittest.TestCase):
                 self.assertEqual(record["verdict"], "BUILD" if status == "complete" else "MAYBE")
                 if status != "complete":
                     self.assertIn("not evidence", record["request"]["state"]["search"]["status"])
+
+    def test_search_totals_check_first_page_and_keep_usable_results(self) -> None:
+        repos = [{"full_name": f"o/r{i}", "html_url": f"https://example.org/{i}", "stargazers_count": 2}
+                 for i in range(6)]
+        stories = [{"title": f"Story {i}", "objectID": str(i), "points": 1} for i in range(4)]
+        for github, hn, expected in (
+            ({"items": repos, "total_count": 50}, {"hits": stories, "nbHits": 50}, "complete"),
+            ({"items": repos[:1], "total_count": 2}, {"hits": stories, "nbHits": 4}, "partial"),
+            ({"items": repos, "total_count": 6}, {"hits": stories[:1], "nbHits": 50}, "partial"),
+            ({"items": repos, "total_count": 5}, {"hits": stories, "nbHits": 4}, "partial"),
+        ):
+            with self.subTest(github=github, hn=hn), mock.patch.object(bon, "request_json", side_effect=[github, hn]):
+                matches, status = bon.find_prior_art(["query"], [])
+                self.assertEqual(status, expected)
+                self.assertEqual(len(matches), len(github["items"]) + len(hn["hits"]))
+
+    def test_invalid_search_totals_do_not_certify_empty_pages(self) -> None:
+        for total in (False, 0.0, "0", -1, None, {}):
+            for replies in ([{"items": [], "total_count": total}, {"hits": []}],
+                            [{"items": []}, {"hits": [], "nbHits": total}]):
+                with self.subTest(replies=replies), mock.patch.object(bon, "request_json", side_effect=replies):
+                    self.assertEqual(bon.find_prior_art(["query"], []), ([], "partial"))
 
     def test_missing_traction_keeps_matches_without_claiming_complete_coverage(self) -> None:
         repo_hit = {"full_name": "o/repo", "html_url": "https://example.org/repo", "stargazers_count": None}
