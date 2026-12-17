@@ -359,7 +359,8 @@ class PriorArtTests(unittest.TestCase):
     def test_private_and_malformed_github_results_are_dropped(self) -> None:
         body = {"items": [
             {"full_name": "org/secret", "html_url": "https://github.com/org/secret", "private": True},
-            {"full_name": "ok/public", "html_url": "https://github.com/ok/public", "stargazers_count": None},
+            {"full_name": "ok/public", "html_url": "https://github.com/ok/public", "stargazers_count": None,
+             "private": False, "visibility": "public"},
             "not a dict",
             {"full_name": "no/url"},
         ]}
@@ -367,6 +368,17 @@ class PriorArtTests(unittest.TestCase):
             found = bon.search_github("x", 6)
         self.assertEqual([c.title for c in found], ["ok/public"])
         self.assertIn("is:public", req.call_args.args[0].replace("%3A", ":"))
+
+    def test_each_incomplete_source_is_named_once_without_echoing_candidates(self) -> None:
+        notes: list[str] = []
+        replies = [{"items": [{"full_name": "synthetic/dropped"}]}, {"hits": [False]}] * 2
+        with mock.patch.object(bon, "request_json", side_effect=replies) as request:
+            self.assertEqual(bon.find_prior_art(["first", "second"], notes), ([], "partial"))
+        self.assertEqual(request.call_count, 4)
+        self.assertEqual(len(notes), 2)
+        self.assertIn("GitHub results were incomplete", notes[0])
+        self.assertIn("Hacker News results were incomplete", notes[1])
+        self.assertNotIn("synthetic/dropped", "\n".join(notes))
 
     def test_incomplete_github_keeps_matches_and_checks_the_next_query(self) -> None:
         replies = [
@@ -763,6 +775,29 @@ class OutputTests(unittest.TestCase):
                 self.assertEqual(record["verdict"], "BUILD" if status == "complete" else "MAYBE")
                 if status != "complete":
                     self.assertIn("not evidence", record["request"]["state"]["search"]["status"])
+
+    def test_cli_unexpected_nonpublic_results_do_not_support_build(self) -> None:
+        hidden_repo = {
+            "full_name": "synthetic/discard-me",
+            "html_url": "https://github.com/synthetic/discard-me",
+            "stargazers_count": 6,
+        }
+        for fields in ({"private": True}, {"private": None}, {"private": 0},
+                       {"private": False, "visibility": "internal"},
+                       {"visibility": "private"}, {"visibility": None}):
+            output = io.StringIO()
+            github = {"items": [dict(hidden_repo, **fields)], "total_count": 1}
+            with self.subTest(fields=fields), redirect_stdout(output), redirect_stderr(io.StringIO()), \
+                    mock.patch.object(bon, "request_json", side_effect=[github, {"hits": []}]), \
+                    mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG)}) as jev:
+                self.assertEqual(bon.main(["Convert Markdown notes to PDF", "--search", "pdf",
+                                           "--no-save", "--json"]), 0)
+                self.assertNotIn("discard-me", output.getvalue())
+                self.assertNotIn("discard-me", repr(jev.call_args))
+                record = json.loads(output.getvalue())
+                self.assertEqual((record["search_status"], record["verdict"]), ("partial", "MAYBE"))
+                self.assertEqual(record["request"]["state"]["prior_art"], [])
+                self.assertIn("GitHub results were incomplete", " ".join(record["notes"]))
 
     def test_search_totals_check_first_page_and_keep_usable_results(self) -> None:
         repos = [{"full_name": f"o/r{i}", "html_url": f"https://example.org/{i}", "stargazers_count": 2}

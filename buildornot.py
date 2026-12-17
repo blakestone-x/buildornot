@@ -414,7 +414,10 @@ def search_github(query: str, limit: int) -> list[Candidate]:
         if not isinstance(item, dict):
             incomplete = True
             continue
-        if item.get("private"):
+        if item.get("private", False) is not False or item.get("visibility", "public") != "public":
+            # A public-only search shouldn't return these. Drop the row without
+            # exposing it or treating the remaining page as a complete check.
+            incomplete = True
             continue
         title, url, stars = item.get("full_name"), item.get("html_url"), item.get("stargazers_count")
         if stars is None:
@@ -465,7 +468,7 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
     found: dict[str, Candidate] = {}
     best_rank: dict[str, int] = {}
     checked: set[str] = set()  # even an empty result is a successful check
-    incomplete = False
+    incomplete_sources: set[str] = set()
     down: set[str] = set()  # sources that failed once this run; don't retry them per query
     sources = (("GitHub", search_github, 6), ("Hacker News", search_hn, 4))
     for q in queries:
@@ -474,9 +477,9 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
                 continue
             try:
                 matches = search(q, limit)
-                if isinstance(matches, IncompleteResults) and not incomplete:
+                if isinstance(matches, IncompleteResults) and name not in incomplete_sources:
                     # Keep the matches and continue with later queries, unlike a source outage.
-                    incomplete = True
+                    incomplete_sources.add(name)
                     notes.append(f"{name} results were incomplete or malformed; some matches may be missing")
                 for rank, c in enumerate(matches):
                     best_rank[c.url] = min(rank, best_rank.get(c.url, rank))
@@ -493,7 +496,7 @@ def find_prior_art(queries: list[str], notes: list[str]) -> tuple[list[Candidate
                     notes.append(f"{name} rate limit reached, so {coverage}{hint}")
                 else:
                     notes.append(f"{name} search failed, so {coverage} ({str(exc)[:120]})")
-    status: SearchStatus = "failed" if not checked else "partial" if down or incomplete else "complete"
+    status: SearchStatus = "failed" if not checked else "partial" if down or incomplete_sources else "complete"
     # Take the first match from every query/source before second matches, etc.
     # Preserve discovery order for ties and for the positional overlap answers.
     selected = set(sorted(found, key=best_rank.__getitem__)[:12])
