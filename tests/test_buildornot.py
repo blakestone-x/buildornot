@@ -1286,13 +1286,59 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(saved.read_text(encoding="utf-8"), replacement)
             self.assertEqual(json.loads(parked.read_text(encoding="utf-8")), record)
 
+    def test_same_second_revisit_uses_newest_verdict_before_history_filters(self) -> None:
+        idea = "Watercolor gallery map"
+        old_clock, new_clock = 1_767_268_800_000_000_100, 1_767_268_800_000_000_900
+
+        def cli(*args: str) -> Any:
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(bon.main([*args, "--json"]), 0, err.getvalue())
+            self.assertEqual(err.getvalue(), "")
+            return json.loads(out.getvalue())
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(bon, "HOME", Path(home)), \
+                mock.patch.object(bon.time, "strftime", return_value="20260101-120000"), \
+                mock.patch.object(bon.time, "time_ns", side_effect=[old_clock, new_clock]), \
+                mock.patch.object(bon, "find_prior_art", return_value=([], "complete")), \
+                mock.patch.object(bon, "ask_jev", side_effect=[
+                    {"answers": answers(STRONG)}, {"answers": answers(STRONG, deals={"blocked_access": 0.69})},
+                ]):
+            self.assertEqual(cli(idea, "--builder", "pair", "--search", "watercolor")["verdict"], "BUILD")
+            self.assertEqual(cli(idea, "--builder", "solo", "--search", "watercolor")["verdict"], "MAYBE")
+            self.assertEqual(cli("--history", "--latest-per-idea", "--verdict", "build", "--needs-outcome"), [])
+            newest, older = cli("--history")
+            self.assertEqual((newest["verdict"], older["verdict"]), ("MAYBE", "BUILD"))
+            self.assertIn(".000000900-", newest["file"])
+            self.assertIn(".000000100-", older["file"])
+            self.assertEqual(cli("--replay-saved", newest["file"], "--compare")["comparison"]["verdict_changed"], False)
+
+            # Editing an older outcome cannot move that run ahead.
+            runs = Path(home, "runs")
+            path = runs / older["file"]
+            record = json.loads(path.read_text(encoding="utf-8"))
+            record["outcome"] = "Recorded later"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            self.assertEqual(cli("--history", "--latest-per-idea"), [newest])
+            self.assertEqual(cli("--history", "--needs-outcome"), [newest])
+
+            # Pre-existing second-only names still list and replay, including
+            # mixed with receipts from the same second with a precise timestamp.
+            legacy = runs / "20260101-120000-ffffffff-2.json"
+            path.rename(legacy)
+            self.assertEqual(cli("--history")[1]["file"], legacy.name)
+            self.assertEqual(cli("--replay-saved", legacy.name)["verdict"], "BUILD")
+
     def test_concurrent_receipts_with_same_name_never_overwrite(self) -> None:
         with tempfile.TemporaryDirectory() as home, mock.patch.object(bon, "HOME", Path(home)), \
-                mock.patch.object(bon.time, "strftime", return_value="20260101-000000"):
+                mock.patch.object(bon.time, "time_ns", return_value=1_767_225_600_000_000_000):
             records = [{"request": {"state": {"idea": "same"}}, "outcome": i} for i in range(8)]
             with ThreadPoolExecutor(max_workers=len(records)) as pool:
                 results = list(pool.map(bon.save_run, records))
             self.assertEqual(len(set(results)), len(records))
+            names = sorted(path.stem for path in results if path is not None)
+            self.assertTrue(all(".000000000-" in name for name in names))
+            self.assertEqual(names, [names[0], *(f"{names[0]}-{n}" for n in range(1, len(records)))])
             for path, record in zip(results, records):
                 assert path is not None
                 self.assertEqual(json.loads(path.read_text(encoding="utf-8")), record)

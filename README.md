@@ -78,7 +78,12 @@ buildornot --history --verdict build --filter "meal planner" --limit 3
 
 See recent verdicts without a key, a network call, or a new judgment. History shows up to ten by
 default. Use `--limit N` with a positive integer to see fewer or more. Runs are sorted by
-the timestamp in their filenames, so editing an older outcome won't move it to the top. JSON output
+the timestamp in their filenames, so editing an older outcome won't move it to the top.
+New filenames include subsecond timestamps so two runs saved within one second sort by time,
+not by the request hash. Older second-only filenames still work with history and `--replay-saved`;
+they sort after precise filenames within the same second. When timestamps tie, the request hash
+and collision suffix break ties deterministically, but cannot recover exact order. Wall-clock
+adjustments can also affect the order. JSON output
 includes only the filename, idea text, original verdict, strength and composite score. It still
 contains your ideas. Invalid run files are skipped with a warning on stderr.
 History and `--replay --compare` both reject scores outside −0.08 to 1.00. The overlap penalty

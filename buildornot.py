@@ -32,6 +32,7 @@ HOME = Path(os.environ.get("BUILDORNOT_HOME") or Path.home() / ".buildornot")
 USER_AGENT = f"buildornot/{__version__}"
 MAX_IDEA_CHARS = 2000
 MAX_REPLAY_STDIN_BYTES = 16 * 1024 * 1024
+NANOSECONDS_PER_SECOND = 1_000_000_000
 
 Json = dict[str, Any]
 VerdictName = Literal["BUILD", "MAYBE", "DON'T BUILD"]
@@ -865,7 +866,8 @@ def save_run(record: Json) -> Path | None:
     try:
         runs = HOME / "runs"
         runs.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y%m%d-%H%M%S")
+        second, fraction = divmod(time.time_ns(), NANOSECONDS_PER_SECOND)
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(second)) + f".{fraction:09d}"
         for n in range(100):
             path = runs / f"{stamp}-{digest}{f'-{n}' if n else ''}.json"
             try:
@@ -900,7 +902,10 @@ def history_key(text: str) -> str:
 
 
 DEFAULT_HISTORY_LIMIT = 10
-RUN_FILENAME = re.compile(r"([0-9]{8}-[0-9]{6}-[0-9a-f]{8})(?:-([0-9]{1,2}))?\.json")
+RUN_FILENAME = re.compile(
+    r"(?P<second>[0-9]{8}-[0-9]{6})(?:\.(?P<fraction>[0-9]{9}))?"
+    r"-(?P<digest>[0-9a-f]{8})(?:-(?P<collision>[0-9]{1,2}))?\.json"
+)
 
 
 HISTORY_VERDICTS: dict[str, VerdictName] = {"build": "BUILD", "maybe": "MAYBE", "dont-build": "DON'T BUILD"}
@@ -921,12 +926,15 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
     """Return the newest matching summaries without rescoring or relying on modification times."""
     needle = history_key(idea_filter)
     runs = HOME / "runs"
-    files: list[tuple[str, int, Path]] = []
+    files: list[tuple[str, str, str, int, Path]] = []
     try:
         for path in runs.iterdir():
             match = RUN_FILENAME.fullmatch(path.name)
             if match and not path.is_symlink():
-                files.append((match[1], int(match[2] or 0), path))
+                # Keep second-only receipts readable. Precise names sort after
+                # legacy names in the same second, before comparing hashes.
+                files.append((match["second"], match["fraction"] or "", match["digest"],
+                              int(match["collision"] or 0), path))
     except FileNotFoundError:
         return [], 0
     except OSError as exc:
@@ -935,7 +943,7 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
     rows: list[Json] = []
     seen: set[str] = set()
     skipped = 0
-    for _, _, path in sorted(files, reverse=True):
+    for *_, path in sorted(files, reverse=True):
         try:
             if not path.is_file():
                 skipped += 1

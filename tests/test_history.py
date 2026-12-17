@@ -155,6 +155,26 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("MAYBE (held back)", text)
         self.assertIn("Plan meals for students", text)
 
+    def test_precise_history_names_keep_legacy_and_break_exact_ties_deterministically(self):
+        self.runs.mkdir()
+        record = {"request": {"state": {"idea": "Gallery map"}}, "verdict": "BUILD",
+                  "strength": "clear", "composite": 0.9}
+        ordered = [
+            "20260102-120000-00000000.json",
+            "20260101-120000.000000009-00000000.json",
+            "20260101-120000.000000001-ffffffff.json",
+            "20260101-120000.000000001-00000000-10.json",
+            "20260101-120000.000000001-00000000-2.json",
+            "20260101-120000.000000001-00000000.json",
+            "20260101-120000-ffffffff-99.json",
+        ]
+        for name in reversed(ordered + ["20260101-120000.000001-ffffffff.json",
+                                        "20260101-120000.000000001-ffffffff-100.json"]):
+            (self.runs / name).write_text(json.dumps(record), encoding="utf-8")
+        status, output, errors = self.history("--json")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual([row["file"] for row in json.loads(output)], ordered)
+
     def test_outcome_edit_with_utf8_bom_keeps_original_verdict_visible(self):
         self.runs.mkdir()
         record = {"request": {"state": {"idea": "Café map for students"}},
@@ -348,7 +368,10 @@ class HistoryTests(unittest.TestCase):
 
     def test_replay_saved_requires_a_history_name_and_exclusive_mode(self):
         name = "20260101-120000-1234abcd.json"
-        for args in (["../" + name], ["./" + name], ["-"], [""], ["other.json"],
+        precise = "20260101-120000.000000001-1234abcd.json"
+        for args in (["../" + name], ["./" + name], ["../" + precise],
+                     ["20260101-120000.00001-1234abcd.json"],
+                     ["20260101-120000.1234567890-1234abcd.json"], ["-"], [""], ["other.json"],
                      [name, "--history"], [name, "--replay", "-"], [name, "--search", "maps"]):
             with self.subTest(args=args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 bon.main(["--replay-saved", *args])
