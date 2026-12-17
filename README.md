@@ -167,6 +167,11 @@ The same check applies to API responses. Duplicate keys count as a failed
 search for that source or, in the final judgment, stop the run before a
 verdict is issued or saved.
 
+Older answers can omit `type`. When present, it must match the question:
+`score` for rubric ratings and `noul` for deal-breakers, benefit and overlap.
+A mismatch stops the judgment or replay, even with `--what-if`. A mismatched
+search-term rating falls back to plain keywords.
+
 - **Matched** means the checksum agrees, not that the evidence is authentic.
   Anyone editing the file can replace the checksum.
 - **Unverified** means no checksum was present, as in older runs and the example.

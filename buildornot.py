@@ -338,6 +338,14 @@ def bounded_number(field: str, value: Any, high: int = 1) -> float:
     return float(value)
 
 
+def typed_answer(answers: Json, key: str, expected: Literal["score", "noul"]) -> Json:
+    """Older records omit type; an explicit tag must match the question."""
+    answer = answers[key]
+    if not isinstance(answer, dict) or answer.get("type", expected) != expected:
+        raise ValueError(f"{key} must be a {expected} answer")
+    return answer
+
+
 def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[str], Json | None]:
     """Select, don't generate: Jev rates each candidate term, code builds the queries."""
     terms = candidate_terms(idea)
@@ -356,7 +364,7 @@ def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[
     }
     try:
         response = ask_jev({"idea": idea, "for_whom": for_whom or "not stated", "note": DATA_NOTE}, questions)
-        odds = {t: bounded_number(f"term_{n}.noul", response["answers"][f"term_{n}"]["noul"])
+        odds = {t: bounded_number(f"term_{n}.noul", typed_answer(response["answers"], f"term_{n}", "noul")["noul"])
                 for n, t in enumerate(terms)}
     except (BuildOrNotError, KeyError, TypeError, ValueError) as exc:
         notes.append(f"picking search terms failed, used plain keywords ({exc})")
@@ -573,9 +581,9 @@ def validate_answers(answers: Json, candidate_count: int) -> None:
     if overlaps != {k for k in answers if k.startswith("overlap_")}:
         raise ValueError("overlap answers do not match the prior art")
     for key in ["benefit", *(f"deal_{k}" for k in DEALBREAKERS), *sorted(overlaps)]:
-        bounded_number(f"{key}.noul", answers[key]["noul"])
+        bounded_number(f"{key}.noul", typed_answer(answers, key, "noul")["noul"])
     for key, spec in SCORES.items():
-        answer = answers[key]
+        answer = typed_answer(answers, key, "score")
         bounded_number(f"{key}.score", answer["score"], len(spec["criteria"]) - 1)
         probs = answer.get("probabilities")
         if probs is not None and not isinstance(probs, dict):

@@ -259,6 +259,15 @@ class SearchTermTests(unittest.TestCase):
                 self.assertIn("plain keywords", notes[0])
                 self.assertIn("term_0.noul", notes[0])
 
+    def test_wrong_term_type_falls_back_even_with_a_valid_number(self) -> None:
+        idea = "Convert markdown notes into printable PDF booklets"
+        ratings = {f"term_{n}": {"noul": 1} for n, _ in enumerate(bon.candidate_terms(idea))}
+        fake = {"answers": {**ratings, "term_0": {"type": "score", "noul": 1}}}
+        notes: list[str] = []
+        with mock.patch.object(bon, "ask_jev", return_value=fake):
+            self.assertEqual(bon.pick_search_terms(idea, "", notes), (["markdown notes printable"], None))
+        self.assertIn("term_0 must be a noul answer", notes[0])
+
     def test_term_ratings_accept_zero_and_one(self) -> None:
         idea = "Convert markdown notes into printable PDF booklets"
         terms = bon.candidate_terms(idea)
@@ -575,6 +584,9 @@ class RunTests(unittest.TestCase):
                            ("pain", {"score": 2, "probabilities": {"00": 0.5, "4": 0.5}}),
                            ("reach", {"score": 3, "probabilities": {"3": -1}}),
                            ("pain", {"score": 3, "probabilities": {"3": 1, "4": 0.8}}),
+                           ("pain", {"type": "choice", "score": 4}),
+                           ("deal_no_problem", {"type": "score", "noul": 0}),
+                           ("benefit", {"type": None, "noul": 1}),
                            ("benefit", None), ("benefit", {"noul": True}),
                            ("overlap_0", {"noul": 0.9}), ("reach", {"score": float("nan")})):
             reply = answers(STRONG)
@@ -1053,6 +1065,20 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(result["composite"], v.composite)
             self.assertEqual(result["held_back"], v.held_back)
             self.assertIn("30 points", result["reasons_against"][0])
+
+    def test_replay_requires_declared_types_to_match_even_for_what_if(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        overlap = sample["response"]["answers"]["overlap_0"]
+        overlap["noul"] = 0.4
+        for tag in ({}, {"type": "noul"}):
+            overlap.update(tag)
+            status, output, _ = self.pipe_replay(json.dumps(sample).encode())
+            self.assertEqual((status, json.loads(output)["verdict"]), (0, "BUILD"))
+        overlap["type"] = "score"
+        for flags in ([], ["--what-if"]):
+            status, output, error = self.pipe_replay(json.dumps(sample).encode(), *flags)
+            self.assertEqual((status, output), (1, ""))
+            self.assertIn("Invalid or incomplete run", error)
 
     def test_malformed_probability_container_cannot_bypass_pain_floor(self) -> None:
         sample = json.loads(self.example.read_text(encoding="utf-8"))
