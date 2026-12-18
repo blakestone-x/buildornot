@@ -761,7 +761,11 @@ def report_markdown(r: Json, v: Verdict) -> str:
         return len(os.linesep.join(lines).encode("utf-16-le", errors="replace")) // 2 <= 1998
 
     def match_line(c: Candidate, link: bool) -> str:
-        title = c.title[:80]
+        # Provider titles are link labels, not Markdown. Normalize line breaks
+        # before clipping and escape brackets and formatting after clipping.
+        title = " ".join(c.title.split())[:80]
+        punctuation = "\\[]*_~|<>`"
+        title = title.translate(str.maketrans({c: "\\" + c for c in punctuation}))
         label = f"[{title}](<{c.url}>)" if link else title
         return f"- {c.overlap:.0%} likely same job: {label} ({c.traction} {c.unit})"
 

@@ -662,6 +662,20 @@ class OutputTests(unittest.TestCase):
         self.assertIn("(<https://github.com/o/r0>)", md)
         self.assertIn("> for: writers", md)
 
+    def test_cli_markdown_keeps_candidate_titles_clickable_and_literal(self) -> None:
+        candidate = bon.Candidate("hn", "Ask HN: [2026] Why ] and _draft_?\nA note",
+                                  "https://news.ycombinator.com/item?id=123456", "", 60)
+        output = io.StringIO()
+        with mock.patch.object(bon, "find_prior_art", return_value=([candidate], "complete")), \
+                mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG, overlaps=[0.95])}), \
+                redirect_stdout(output):
+            self.assertEqual(bon.main(["A local tool for testing forum title rendering", "--search", "title",
+                                       "--md", "--no-save"]), 0)
+        content = output.getvalue()
+        expected_label = r"Ask HN: \[2026\] Why \] and \_draft\_? A note"
+        self.assertIn(f"95% likely same job: [{expected_label}](<{candidate.url}>)", content)
+        self.assertLessEqual(len(content.encode("utf-16-le")) // 2, 2000)
+
     def test_cli_markdown_handles_long_links_and_emoji_without_losing_the_verdict(self) -> None:
         record = self.record()
         record["request"]["state"]["idea"] = "A study tool " + "📘" * 300
