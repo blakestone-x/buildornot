@@ -208,7 +208,7 @@ class SearchTermTests(unittest.TestCase):
         odds.update({"markdown": 0.9, "markdown notes": 0.85, "pdf": 0.8})
         fake = {"answers": {f"term_{n}": {"noul": odds[t]} for n, t in enumerate(terms)}}
         with mock.patch.object(bon, "ask_jev", return_value=fake):
-            queries, raw = bon.pick_search_terms(idea, "", [])
+            queries, raw, _ = bon.pick_search_terms(idea, "", [])
         self.assertEqual(queries, ["markdown pdf", "markdown"])
         self.assertIs(raw, fake)
 
@@ -219,7 +219,7 @@ class SearchTermTests(unittest.TestCase):
         odds["markdown"] = 0.9
         fake = {"answers": {f"term_{n}": {"noul": odds[t]} for n, t in enumerate(terms)}}
         with mock.patch.object(bon, "ask_jev", return_value=fake):
-            queries, _ = bon.pick_search_terms(idea, "", [])
+            queries, _, _ = bon.pick_search_terms(idea, "", [])
         self.assertEqual(queries, ["markdown"])
 
     def test_all_weak_terms_still_search_with_a_note(self) -> None:
@@ -228,14 +228,14 @@ class SearchTermTests(unittest.TestCase):
         notes: list[str] = []
         fake = {"answers": {f"term_{n}": {"noul": 0.05} for n in range(len(terms))}}
         with mock.patch.object(bon, "ask_jev", return_value=fake):
-            queries, _ = bon.pick_search_terms(idea, "", notes)
+            queries, _, _ = bon.pick_search_terms(idea, "", notes)
         self.assertTrue(queries)
         self.assertIn("best available", notes[0])
 
     def test_falls_back_to_keywords_when_jev_fails(self) -> None:
         notes: list[str] = []
         with mock.patch.object(bon, "ask_jev", side_effect=bon.BuildOrNotError("down")):
-            queries, raw = bon.pick_search_terms("Convert markdown notes into printable PDF booklets", "", notes)
+            queries, raw, _ = bon.pick_search_terms("Convert markdown notes into printable PDF booklets", "", notes)
         self.assertEqual(len(queries), 1)
         self.assertIsNone(raw)
         self.assertIn("plain keywords", notes[0])
@@ -243,7 +243,7 @@ class SearchTermTests(unittest.TestCase):
     def test_partial_term_answers_fall_back_to_keywords(self) -> None:
         notes: list[str] = []
         with mock.patch.object(bon, "ask_jev", return_value={"answers": {"term_0": {"noul": None}}}):
-            queries, raw = bon.pick_search_terms("Convert markdown notes into printable PDF booklets", "", notes)
+            queries, raw, _ = bon.pick_search_terms("Convert markdown notes into printable PDF booklets", "", notes)
         self.assertTrue(queries[0])
         self.assertIsNone(raw)
 
@@ -254,7 +254,7 @@ class SearchTermTests(unittest.TestCase):
             fake = {"answers": {f"term_{n}": {"noul": bad if n == 0 else 0.05} for n in range(len(terms))}}
             notes: list[str] = []
             with self.subTest(bad=bad), mock.patch.object(bon, "ask_jev", return_value=fake):
-                queries, raw = bon.pick_search_terms(idea, "", notes)
+                queries, raw, _ = bon.pick_search_terms(idea, "", notes)
                 self.assertEqual(queries, ["markdown notes printable"])
                 self.assertIsNone(raw)
                 self.assertIn("plain keywords", notes[0])
@@ -266,7 +266,7 @@ class SearchTermTests(unittest.TestCase):
         fake = {"answers": {**ratings, "term_0": {"type": "score", "noul": 1}}}
         notes: list[str] = []
         with mock.patch.object(bon, "ask_jev", return_value=fake):
-            self.assertEqual(bon.pick_search_terms(idea, "", notes), (["markdown notes printable"], None))
+            self.assertEqual(bon.pick_search_terms(idea, "", notes), (["markdown notes printable"], None, 0))
         self.assertIn("term_0 must be a noul answer", notes[0])
 
     def test_term_ratings_accept_zero_and_one(self) -> None:
@@ -274,14 +274,14 @@ class SearchTermTests(unittest.TestCase):
         terms = bon.candidate_terms(idea)
         fake = {"answers": {f"term_{n}": {"noul": int(t == "pdf")} for n, t in enumerate(terms)}}
         with mock.patch.object(bon, "ask_jev", return_value=fake):
-            queries, raw = bon.pick_search_terms(idea, "", [])
+            queries, raw, _ = bon.pick_search_terms(idea, "", [])
         self.assertEqual(queries, ["pdf"])
         self.assertIs(raw, fake)
 
     def test_idea_of_common_words_still_gets_searched(self) -> None:
         idea = "An app that helps people track things they want to build"
         self.assertEqual(bon.candidate_terms(idea), [])
-        queries, _ = bon.pick_search_terms(idea, "", [])
+        queries, _, _ = bon.pick_search_terms(idea, "", [])
         self.assertTrue(queries and queries[0])
 
     def test_non_ascii_ideas_have_words(self) -> None:
@@ -497,8 +497,11 @@ class HttpTests(unittest.TestCase):
                 bon.ask_jev({}, {})
 
     def test_missing_or_null_usage_counts_as_zero(self) -> None:
-        for response in (None, {}, {"usage": None}, {"usage": {"input_tokens": None}}):
-            self.assertEqual(bon.input_tokens(response), 0)
+        for response in (None, {}, {"usage": None}, *(
+            {"usage": {"input_tokens": value}} for value in (None, False, True, -12, 12.0, "12")
+        )):
+            with self.subTest(response=response):
+                self.assertEqual(bon.input_tokens(response), 0)
         self.assertEqual(bon.input_tokens({"usage": {"input_tokens": 12}}), 12)
 
 
@@ -572,7 +575,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(record["queries"], ['"replay  cache"'])
 
     def test_no_search_terms_is_reported_and_blocks_build(self) -> None:
-        with mock.patch.object(bon, "pick_search_terms", return_value=([], None)), \
+        with mock.patch.object(bon, "pick_search_terms", return_value=([], None, 0)), \
                 mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG)}):
             verdict, record = bon.run("An idea whose words yield nothing searchable at all")
         self.assertEqual(record["search_status"], "not run")
@@ -724,12 +727,36 @@ class OutputTests(unittest.TestCase):
         held = bon.decide(answers(STRONG, deals={"blocked_access": 0.6}), [])
         self.assertIn("Holding it back", bon.report_markdown(self.record(), held))
 
+    def test_cli_reports_known_term_usage_even_when_it_falls_back_to_keywords(self) -> None:
+        for term, total in (
+            ({"answers": {"term_0": {"noul": None}}, "usage": {"input_tokens": 700}}, 1800),
+            ({"usage": {"input_tokens": 700}}, 1800),
+            ({"answers": {}, "usage": {"input_tokens": True}}, 1100),
+            (bon.HttpError(0, "connection closed"), 1100),
+        ):
+            output = io.StringIO()
+            replies = [term, {"items": []}, {"hits": []},
+                       {"answers": answers(STRONG), "usage": {"input_tokens": 1100}}]
+            with self.subTest(term=term), redirect_stdout(output), redirect_stderr(io.StringIO()), \
+                    mock.patch.object(bon, "request_json", side_effect=replies) as request, \
+                    mock.patch.object(bon, "api_key", return_value="fixture-only"):
+                self.assertEqual(bon.main(["Convert Markdown notes into printable PDF booklets",
+                                           "--no-save", "--json"]), 0)
+            record = json.loads(output.getvalue())
+            self.assertEqual(record["verdict"], "BUILD")
+            self.assertEqual(record["queries"], ["markdown notes printable"])
+            self.assertTrue(any("used plain keywords" in note for note in record["notes"]))
+            self.assertIsNone(record["search_term_response"])
+            self.assertEqual(record["input_tokens"], total)
+            self.assertEqual(record["evidence_sha256"], bon.evidence_digest(record))
+            self.assertEqual(request.call_count, 4)  # no additional calls
+
     def test_cli_distinguishes_incomplete_search_from_no_matches(self) -> None:
         for status, label in (("partial", "incomplete"), ("failed", "failed"), ("not run", "not run")):
             for mode in ([], ["--md"]):
                 stdout = io.StringIO()
                 with self.subTest(status=status, mode=mode), redirect_stdout(stdout), redirect_stderr(io.StringIO()), \
-                        mock.patch.object(bon, "pick_search_terms", return_value=([] if status == "not run" else ["pdf"], None)), \
+                        mock.patch.object(bon, "pick_search_terms", return_value=([] if status == "not run" else ["pdf"], None, 0)), \
                         mock.patch.object(bon, "find_prior_art", return_value=([], status)), \
                         mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG)}):
                     self.assertEqual(bon.main(["Convert Markdown notes to PDF", "--no-save", *mode]), 0)

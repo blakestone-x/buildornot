@@ -45,6 +45,14 @@ class BuildOrNotError(Exception):
     """A problem the user can fix; printed without a traceback."""
 
 
+class MissingJevAnswers(BuildOrNotError):
+    """A parsed response may report usage even when it contains no answers."""
+
+    def __init__(self, response: Json):
+        super().__init__(f"Jev returned no answers: {json.dumps(response)[:200]}")
+        self.reported_input_tokens = input_tokens(response)
+
+
 # ---------------------------------------------------------------- the judgments
 # Each Score runs low to high, one dimension per ladder. `good` says which end favors building.
 
@@ -236,7 +244,7 @@ def request_json(url: str, *, body: Json | None = None, headers: dict[str, str] 
 def input_tokens(response: Json | None) -> int:
     usage = (response or {}).get("usage")
     value = usage.get("input_tokens") if isinstance(usage, dict) else None
-    return value if isinstance(value, int) else 0
+    return value if type(value) is int and value >= 0 else 0
 
 
 def progress(message: str) -> None:
@@ -272,7 +280,7 @@ def ask_jev(state: Json, questions: Json) -> Json:
             raise BuildOrNotError("TypeSafe rejected the API key. Check TYPESAFE_API_KEY.") from exc
         raise BuildOrNotError(f"Jev request failed: {exc}") from exc
     if not isinstance(response.get("answers"), dict):
-        raise BuildOrNotError(f"Jev returned no answers: {json.dumps(response)[:200]}")
+        raise MissingJevAnswers(response)
     return response
 
 
@@ -350,11 +358,11 @@ def typed_answer(answers: Json, key: str, expected: Literal["score", "noul"]) ->
     return answer
 
 
-def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[str], Json | None]:
-    """Select, don't generate: Jev rates each candidate term, code builds the queries."""
+def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[str], Json | None, int]:
+    """Return the queries, usable rating response, and reported input tokens."""
     terms = candidate_terms(idea)
     if len(terms) < 2:
-        return ([" ".join(terms)] if terms else fallback_terms(idea)), None
+        return ([" ".join(terms)] if terms else fallback_terms(idea)), None, 0
     questions = {
         f"term_{n}": {
             "type": "noul",
@@ -366,13 +374,16 @@ def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[
         }
         for n, term in enumerate(terms)
     }
+    response = None
     try:
         response = ask_jev({"idea": idea, "for_whom": for_whom or "not stated", "note": DATA_NOTE}, questions)
         odds = {t: bounded_number(f"term_{n}.noul", typed_answer(response["answers"], f"term_{n}", "noul")["noul"])
                 for n, t in enumerate(terms)}
     except (BuildOrNotError, KeyError, TypeError, ValueError) as exc:
         notes.append(f"picking search terms failed, used plain keywords ({exc})")
-        return [" ".join(keywords(idea)[:3]) or " ".join(terms[:2])], None
+        # Discard unusable ratings, not the usage that was reported for them.
+        reported = exc.reported_input_tokens if isinstance(exc, MissingJevAnswers) else input_tokens(response)
+        return [" ".join(keywords(idea)[:3]) or " ".join(terms[:2])], None, reported
     ranked = sorted(terms, key=lambda t: -odds[t])
     if odds[ranked[0]] >= TERM_AT:
         ranked = [t for t in ranked if odds[t] >= TERM_AT]
@@ -384,7 +395,7 @@ def pick_search_terms(idea: str, for_whom: str, notes: list[str]) -> tuple[list[
             best.append(term)
         if len(best) == 2:
             break
-    return list(dict.fromkeys([" ".join(best), ranked[0]])), response
+    return list(dict.fromkeys([" ".join(best), ranked[0]])), response, input_tokens(response)
 
 
 class IncompleteResults(list[Candidate]):
@@ -824,6 +835,7 @@ def run(idea: str, for_whom: str = "", builder: str = "", search: str | None = N
     notes += assumptions(for_whom, builder)
 
     term_response: Json | None = None
+    term_input_tokens = 0
     if search is not None:
         search = search.strip()
         if not search:
@@ -831,7 +843,7 @@ def run(idea: str, for_whom: str = "", builder: str = "", search: str | None = N
         queries = [search]
     else:
         progress("picking search terms...")
-        queries, term_response = pick_search_terms(idea, for_whom, notes)
+        queries, term_response, term_input_tokens = pick_search_terms(idea, for_whom, notes)
     if not queries:
         notes.append("no usable search terms in the idea, so prior art wasn't checked; try --search")
     else:
@@ -848,7 +860,7 @@ def run(idea: str, for_whom: str = "", builder: str = "", search: str | None = N
     record: Json = {
         "version": __version__, "model": response.get("model"), "queries": queries, "search_status": status,
         "notes": notes, "request": {"state": state, "questions": questions}, "response": response,
-        "search_term_response": term_response, "input_tokens": input_tokens(response) + input_tokens(term_response),
+        "search_term_response": term_response, "input_tokens": input_tokens(response) + term_input_tokens,
         "verdict": verdict.verdict, "strength": verdict.strength, "margin": verdict.margin,
         "composite": verdict.composite, "held_back": verdict.held_back, "dealbreakers": verdict.dealbreakers,
         "outcome": None,  # fill in later (shipped? used? abandoned?) to calibrate
