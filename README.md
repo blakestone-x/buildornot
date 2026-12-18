@@ -85,7 +85,8 @@ they sort after precise filenames within the same second. When timestamps tie, t
 and collision suffix break ties deterministically, but cannot recover exact order. Wall-clock
 adjustments can also affect the order. JSON output
 includes only the filename, idea text, original verdict, strength and composite score. It still
-contains your ideas. Invalid run files are skipped with a warning on stderr.
+contains your ideas. History accepts the same UTF-8 and BOM-marked UTF-16
+encodings as replay. Invalid run files are skipped with a warning on stderr.
 To order new receipts across time-zone changes or a repeated daylight-saving hour,
 use `buildornot --history --utc-only`. New saves record `saved_at_utc` from the
 same clock sample as their filename. This option sorts by that UTC timestamp

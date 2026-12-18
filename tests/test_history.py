@@ -1,4 +1,5 @@
 """Offline saved-run inventory through the CLI, with isolated run files only."""
+import codecs
 import io
 import json
 import tempfile
@@ -100,6 +101,49 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(text.count("City map"), 1)
         self.assertIn("CAFE\u0301   MAP", text)
         self.assertNotIn("Café map", text)
+
+    def test_bom_encoded_receipts_take_part_in_latest_per_idea(self):
+        self.runs.mkdir()
+        data = json.loads((Path(__file__).resolve().parents[1] / "examples" / "replay.json").read_text(encoding="utf-8"))
+        data["request"]["state"]["idea"] = "Café newsletter"
+        data.update(verdict="BUILD", strength="leaning", composite=0.65)
+        data["response"]["answers"]["overlap_0"]["noul"] = 0.4
+        data["evidence_sha256"] = bon.evidence_digest(data)
+        older = self.runs / "20260101-120000-1234abcd.json"
+        older.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+        data.update(verdict="MAYBE", strength="leans build", composite=0.57)
+        data["response"]["answers"]["overlap_0"]["noul"] = 0.9
+        data["evidence_sha256"] = bon.evidence_digest(data)
+        newer = self.runs / "20260102-120000-1234abcd.json"
+        for encoding, bom in (("utf-8", codecs.BOM_UTF8), ("utf-16-le", codecs.BOM_UTF16_LE),
+                              ("utf-16-be", codecs.BOM_UTF16_BE)):
+            with self.subTest(encoding=encoding):
+                text = json.dumps(data, ensure_ascii=False)
+                payload = bom + text.encode(encoding)
+                newer.write_bytes(payload)
+                status, output, errors = self.history("--latest-per-idea", "--filter", "café", "--json")
+                self.assertEqual((status, errors), (0, ""))
+                self.assertEqual([(row["file"], row["verdict"]) for row in json.loads(output)],
+                                 [(newer.name, "MAYBE")])
+                self.assertEqual(self.history("--latest-per-idea", "--verdict", "build", "--needs-outcome",
+                                              "--json"), (0, "[]\n", ""))
+                with redirect_stdout(io.StringIO()) as replayed:
+                    self.assertEqual(bon.main(["--replay-saved", newer.name, "--compare", "--json"]), 0)
+                replay = json.loads(replayed.getvalue())
+                self.assertEqual((replay["verdict"], replay["evidence"]), ("MAYBE", "matched"))
+                self.assertFalse(replay["comparison"]["verdict_changed"])
+                self.assertEqual(newer.read_bytes(), payload)
+
+        # Encoding support never makes edited or ambiguous evidence eligible.
+        tampered = text.replace("Café newsletter", "Different newsletter")
+        duplicate = text.replace('"verdict": "MAYBE"', '"verdict": "BUILD", "verdict": "MAYBE"')
+        for corrupt in (tampered, duplicate):
+            newer.write_bytes(codecs.BOM_UTF16_BE + corrupt.encode("utf-16-be"))
+            status, output, errors = self.history("--latest-per-idea", "--limit", "1", "--json")
+            self.assertEqual(status, 0)
+            self.assertIn("Skipped 1", errors)
+            self.assertEqual([row["file"] for row in json.loads(output)], [older.name])
 
     def test_latest_per_idea_requires_history(self):
         for mode in (["idea"], ["--replay", "-"]):
