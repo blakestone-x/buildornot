@@ -1011,6 +1011,35 @@ class ReplayTests(unittest.TestCase):
         result = json.loads(self.pipe_replay(changed, "--what-if")[1])
         self.assertEqual((result["evidence"], result["verdict"]), ("what-if", "BUILD"))
 
+    def test_bom_marked_utf16_replays_the_same_evidence_from_file_and_stdin(self) -> None:
+        sample = json.loads(self.example.read_text(encoding="utf-8"))
+        sample["request"]["state"]["idea"] = "Café map for 星 observers"
+        sample["evidence_sha256"] = bon.evidence_digest(sample)
+        payload = json.dumps(sample, ensure_ascii=False)
+        expected = self.pipe_replay(payload.encode("utf-8"))
+        self.assertEqual(expected[0], 0)
+        self.assertEqual(json.loads(expected[1])["evidence"], "matched")
+        for encoding, bom in (("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")):
+            with self.subTest(encoding=encoding), tempfile.TemporaryDirectory() as temp:
+                encoded = bom + payload.encode(encoding)
+                self.assertEqual(self.pipe_replay(encoded), expected)
+                output = io.StringIO()
+                path = Path(temp) / "combined log.json"
+                path.write_bytes(encoded)
+                with redirect_stdout(output):
+                    self.assertEqual(bon.main(["--replay", str(path), "--json"]), 0)
+                self.assertEqual(output.getvalue(), expected[1])
+                self.assertEqual(path.read_bytes(), encoded)
+
+                with mock.patch.object(bon, "MAX_REPLAY_STDIN_BYTES", len(encoded) - 1):
+                    self.assertIn("Standard input exceeds", self.pipe_replay(encoded)[2])
+                changed = payload.replace("Café", "Tea")
+                self.assertIn("checksum mismatch", self.pipe_replay(bom + changed.encode(encoding))[2])
+                duplicate = '{"request": null, ' + payload[1:]
+                self.assertIn("Duplicate JSON key", self.pipe_replay(bom + duplicate.encode(encoding))[2])
+                self.assertEqual(self.pipe_replay(payload.encode(encoding))[0], 1)
+                self.assertEqual(self.pipe_replay(encoded[:-1])[0], 1)
+
     def test_stdin_requires_one_valid_run_even_for_what_if(self) -> None:
         for data, hint in [(b"", "exactly one"), (b"{}{}", "exactly one"), (b"\xff", "UTF-8"),
                            (b"[]", "full saved run")]:

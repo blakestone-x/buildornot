@@ -7,6 +7,7 @@ idea against it, and plain code makes the call. Standard library only.
 from __future__ import annotations
 
 import argparse
+import codecs
 import hashlib
 import http.client
 import io
@@ -1036,18 +1037,24 @@ def saved_run_path(name: str) -> Path:
     raise BuildOrNotError(f"Not a regular saved run: {name}")
 
 
+def parse_replay_bytes(raw: bytes) -> Json:
+    """Decode UTF-8 or explicitly BOM-marked UTF-16 before checking evidence."""
+    encoding = "utf-16" if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig"
+    return parse_run(raw.decode(encoding))
+
+
 def read_replay_stdin() -> Json:
     if sys.stdin is None or sys.stdin.isatty():
         raise BuildOrNotError("Pipe a full saved run to --replay - or specify a file.")
-    # Read UTF-8 irrespective of the shell's default encoding. Allow text-only streams too.
+    # Use the byte stream, independent of the shell's locale. Allow text-only streams too.
     data = getattr(sys.stdin, "buffer", sys.stdin).read(MAX_REPLAY_STDIN_BYTES + 1)
     try:
         raw = data.encode("utf-8") if isinstance(data, str) else data
         if len(raw) > MAX_REPLAY_STDIN_BYTES:
             raise BuildOrNotError("Standard input exceeds 16 MiB. Use --replay FILE instead.")
-        return parse_run(raw.decode("utf-8-sig"))
+        return parse_replay_bytes(raw)
     except UnicodeError as exc:
-        raise BuildOrNotError("Standard input must be a UTF-8 JSON run.") from exc
+        raise BuildOrNotError("Standard input must be a UTF-8 or BOM-marked UTF-16 JSON run.") from exc
     except json.JSONDecodeError as exc:
         raise BuildOrNotError("Pipe exactly one full JSON run to --replay -.") from exc
 
@@ -1055,7 +1062,7 @@ def read_replay_stdin() -> Json:
 def replay(path: Path | None, *, what_if: bool = False, compare: bool = False) -> Json:
     """Recompute the decision from recorded evidence, not the saved verdict."""
     try:
-        record = read_replay_stdin() if path is None else parse_run(path.read_text(encoding="utf-8-sig"))
+        record = read_replay_stdin() if path is None else parse_replay_bytes(path.read_bytes())
         status: SearchStatus = record["search_status"]
         state = record["request"]["state"]
         answers = record["response"]["answers"]

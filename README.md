@@ -172,8 +172,10 @@ outputs. For a what-if comparison, edit the answers in a copy, leave the
 saved verdict and score alone, and add `--what-if`. Omit `--compare` for
 evidence-only files like the synthetic example.
 
-Use `--replay -` to read one full UTF-8 JSON run (up to 16 MiB) from standard
-input. For larger runs, use `--replay FILE`. With `jq`, you can change the
+Use `--replay -` to read one full JSON run (up to 16 MiB of input bytes) from
+standard input. For larger runs, use `--replay FILE`. Replay accepts UTF-8
+(with or without a byte-order mark) and UTF-16 with a byte-order mark. The
+same evidence checks apply regardless of encoding. With `jq`, you can change the
 synthetic example’s overlap without saving an edited copy:
 
 ```bash
