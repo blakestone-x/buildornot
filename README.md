@@ -64,6 +64,11 @@ A verdict on a one-line idea with no context is mostly a verdict on the wording.
 
 Each run is saved as a new file in `~/.buildornot/runs/` (set `BUILDORNOT_HOME` to move it), including your idea text. If saving fails, the verdict still prints and the command exits successfully, but a warning on stderr tells you the run wasn’t saved. When a write fails, Buildornot tries to remove only the incomplete file it created. Use `--json` and keep stdout if you need a separate replayable copy.
 
+HTTP failure diagnostics show the source/status without copying the upstream
+error body. A Jev response without answers is reported without echoing its
+contents. This does not redact the idea, audience or other successful run data;
+review those before sharing Markdown or JSON.
+
 A run usually uses a few thousand Jev input tokens. The JSON `input_tokens`
 counts tokens reported by Jev, including a search-term response that had to be
 discarded. It does not estimate unreported usage or retries and is not a bill.

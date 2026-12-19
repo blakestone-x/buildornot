@@ -50,7 +50,7 @@ class MissingJevAnswers(BuildOrNotError):
     """A parsed response may report usage even when it contains no answers."""
 
     def __init__(self, response: Json):
-        super().__init__(f"Jev returned no answers: {json.dumps(response)[:200]}")
+        super().__init__("Jev returned no answers.")
         self.reported_input_tokens = input_tokens(response)
 
 
@@ -219,14 +219,16 @@ def request_json(url: str, *, body: Json | None = None, headers: dict[str, str] 
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 parsed = json.load(response, object_pairs_hook=unique_fields)
         except urllib.error.HTTPError as exc:
+            # A service may echo submitted data in its error body or reason.
+            # Neither belongs in diagnostics that can be shared or saved.
+            try:
+                exc.close()
+            except (OSError, http.client.HTTPException):
+                pass
             if exc.code in (429, 500, 502, 503, 504) and attempt < retries:
                 time.sleep(1.5 * (attempt + 1))
                 continue
-            try:
-                detail = exc.read().decode(errors="replace")[:300]
-            except (OSError, http.client.HTTPException):
-                detail = exc.reason if isinstance(exc.reason, str) else ""
-            raise HttpError(exc.code, detail) from exc
+            raise HttpError(exc.code, http.client.responses.get(exc.code, "request failed")) from exc
         except DuplicateJsonKey as exc:
             raise HttpError(0, "Duplicate JSON key in response") from exc
         except ValueError as exc:  # a 200 that isn't JSON: proxy page, captive portal, outage page

@@ -463,13 +463,17 @@ class HttpTests(unittest.TestCase):
                 bon.request_json("https://example.test/x", retries=2)
         self.assertEqual(opened.call_count, 3)
 
-    def test_error_body_that_disconnects_is_still_an_http_error(self) -> None:
-        err = bon.urllib.error.HTTPError("https://example.test/x", 403, "Forbidden", {}, None)  # type: ignore[arg-type]
-        with mock.patch.object(err, "read", side_effect=http.client.IncompleteRead(b"")), \
+    def test_http_error_body_is_closed_without_being_read(self) -> None:
+        stream = FakeResponse(b'{"error":"synthetic detail"}')
+        err = bon.urllib.error.HTTPError("https://example.test/x", 403, "synthetic detail", {}, stream)
+        with mock.patch.object(err, "read", side_effect=http.client.IncompleteRead(b"")) as read, \
                 mock.patch.object(bon.urllib.request, "urlopen", side_effect=err):
             with self.assertRaises(bon.HttpError) as caught:
                 bon.request_json("https://example.test/x")
         self.assertEqual(caught.exception.status, 403)
+        self.assertEqual(str(caught.exception), "HTTP 403: Forbidden")
+        read.assert_not_called()
+        self.assertTrue(stream.closed)
 
     def test_connection_reset_during_search_is_a_note_not_a_crash(self) -> None:
         notes: list[str] = []
@@ -750,6 +754,63 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(record["input_tokens"], total)
             self.assertEqual(record["evidence_sha256"], bon.evidence_digest(record))
             self.assertEqual(request.call_count, 4)  # no additional calls
+
+    def test_cli_does_not_copy_discarded_response_bodies_into_reports(self) -> None:
+        idea = "Convert Markdown notes into printable PDF booklets"
+        fixture_detail = "synthetic diagnostic from upstream"
+        modes = (
+            ("terms-http", "picking search terms failed", "HTTP 422", "BUILD", 1100),
+            ("terms-empty", "picking search terms failed", "no answers", "BUILD", 1800),
+            ("search-http", "GitHub search failed", "HTTP 422", "MAYBE", 1100),
+            ("judge-http", "Jev request failed", "HTTP 422", None, None),
+            ("judge-empty", "Jev returned no answers", "no answers", None, None),
+        )
+        for stage, warning, diagnosis, verdict, tokens in modes:
+            for format_flag in ("--md", "--json"):
+                def error() -> bon.urllib.error.HTTPError:
+                    return bon.urllib.error.HTTPError(
+                        "https://example.test/", 422, fixture_detail, {},
+                        FakeResponse(json.dumps({"error": fixture_detail}).encode()),
+                    )
+
+                def body(value: dict[str, Any]) -> FakeResponse:
+                    return FakeResponse(json.dumps(value).encode())
+
+                def no_answers() -> FakeResponse:
+                    return body({"error": fixture_detail, "usage": {"input_tokens": 700}})
+
+                args = [idea, format_flag]
+                replies = []
+                if stage.startswith("terms"):
+                    replies.append(error() if stage == "terms-http" else no_answers())
+                else:
+                    args.extend(["--search", "printable booklets"])
+                replies.extend([error() if stage == "search-http" else body({"items": []}),
+                                body({"hits": []})])
+                replies.append(error() if stage == "judge-http" else
+                               no_answers() if stage == "judge-empty" else
+                               body({"answers": answers(STRONG), "usage": {"input_tokens": 1100}}))
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with self.subTest(stage=stage, format=format_flag), tempfile.TemporaryDirectory() as home, \
+                        mock.patch.object(bon, "HOME", Path(home)), \
+                        mock.patch.object(bon, "api_key", return_value="fixture-only"), \
+                        mock.patch.object(bon.urllib.request, "urlopen", side_effect=replies) as opened, \
+                        redirect_stdout(stdout), redirect_stderr(stderr):
+                    self.assertEqual(bon.main(args), 0 if verdict else 1)
+                    self.assertEqual(opened.call_count, len(replies))
+                    output = stdout.getvalue() + stderr.getvalue()
+                    self.assertNotIn(fixture_detail, output)
+                    self.assertIn(warning, output)
+                    self.assertIn(diagnosis, output)
+                    files = list((Path(home) / "runs").glob("*.json"))
+                    self.assertEqual(len(files), bool(verdict))
+                    if files:
+                        saved = files[0].read_text(encoding="utf-8")
+                        self.assertNotIn(fixture_detail, saved)
+                        receipt = json.loads(saved)
+                        self.assertEqual(receipt["verdict"], verdict)
+                        self.assertEqual(receipt["input_tokens"], tokens)
+                        self.assertEqual(receipt["evidence_sha256"], bon.evidence_digest(receipt))
 
     def test_cli_distinguishes_incomplete_search_from_no_matches(self) -> None:
         for status, label in (("partial", "incomplete"), ("failed", "failed"), ("not run", "not run")):
