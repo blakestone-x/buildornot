@@ -118,7 +118,8 @@ even if newer runs were MAYBE. Both filters apply before the limit, without resc
 To follow up on projects you decided to build, try
 `buildornot --history --verdict build --needs-outcome`. This filters before the limit and
 works with `--filter` and `--json`. Missing, null, blank or empty list/object outcomes count
-as unrecorded. A recorded `false` or `0` counts as an answer. History never prints the outcome
+as unrecorded, as do nonfinite numeric placeholders from older receipts. Use
+`null` for an unknown outcome. A recorded `false` or `0` counts as an answer. History never prints the outcome
 or edits your files.
 
 If you revisit ideas, use `buildornot --history --latest-per-idea --verdict build --needs-outcome`.

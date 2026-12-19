@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import io
 import json
+import math
 import os
 import re
 import stat
@@ -1028,7 +1029,8 @@ def recent_runs(idea_filter: str = "", *, verdict_filter: VerdictName | None = N
                 # False and 0 can be meaningful measurements.
                 if isinstance(outcome, str):
                     outcome = outcome.strip()
-                eligible = outcome in (None, "", [], {})
+                eligible = (outcome in (None, "", [], {})
+                            or (isinstance(outcome, float) and not math.isfinite(outcome)))
             row = {"file": path.name, "idea": idea, "verdict": verdict, "strength": strength, "composite": score}
             yield stamp, key, eligible, row
 

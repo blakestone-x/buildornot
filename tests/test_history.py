@@ -78,6 +78,23 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(len(json.loads(self.history("--json")[1])), 9)
         self.assertNotIn("OMITTED", self.history()[1])
 
+    def test_nonfinite_numeric_outcomes_cannot_hide_the_latest_followup(self):
+        self.runs.mkdir()
+        base = {"request": {"state": {"idea": "Synthetic kiln scheduler"}},
+                "verdict": "BUILD", "strength": "clear", "composite": 0.9, "outcome": None}
+        older = self.runs / "20260101-120000-1234abcd.json"
+        newer = self.runs / "20260102-120000-1234abcd.json"
+        older.write_text(json.dumps(base), encoding="utf-8")
+        for value in ("NaN", "Infinity", "-Infinity", "1e999", "0", "false", '"NaN"'):
+            with self.subTest(value=value):
+                text = json.dumps(base).replace('"outcome": null', '"outcome": ' + value)
+                newer.write_text(text, encoding="utf-16")
+                code, stdout, stderr = self.history("--latest-per-idea", "--needs-outcome", "--json")
+                self.assertEqual((code, stderr), (0, ""))
+                expected = [newer.name] if value in ("NaN", "Infinity", "-Infinity", "1e999") else []
+                self.assertEqual([row["file"] for row in json.loads(stdout)], expected)
+                self.assertEqual(newer.read_text(encoding="utf-16"), text)
+
     def test_latest_per_idea_groups_valid_runs_before_verdict_outcome_and_limit(self):
         self.runs.mkdir()
         for day, (idea, verdict, outcome) in enumerate([
