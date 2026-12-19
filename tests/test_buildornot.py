@@ -793,6 +793,11 @@ class OutputTests(unittest.TestCase):
         for github, hn, status in (
             ({"items": []}, {"hits": []}, "complete"),
             ({"items": [], "total_count": 0}, {"hits": [], "nbHits": 0}, "complete"),
+            ({"items": []}, {"hits": [], "nbHits": 0, "exhaustiveNbHits": False}, "partial"),
+            ({"items": []}, {"hits": [], "nbHits": 0, "exhaustive": {"nbHits": False}}, "partial"),
+            ({"items": []}, {"hits": [], "nbHits": 0, "exhaustive": {"nbHits": "true"}}, "partial"),
+            ({"items": []}, {"hits": [], "nbHits": 0, "exhaustive": {"nbHits": True}}, "complete"),
+            ({"items": []}, {"hits": [], "nbHits": 0, "exhaustiveNbHits": True}, "complete"),
             ({"items": [], "total_count": 3}, {"hits": []}, "partial"),
             ({"items": []}, {"hits": [], "nbHits": 9}, "partial"),
             ({"items": [], "incomplete_results": "false"}, {"hits": []}, "partial"),
@@ -817,6 +822,19 @@ class OutputTests(unittest.TestCase):
                 self.assertEqual(record["verdict"], "BUILD" if status == "complete" else "MAYBE")
                 if status != "complete":
                     self.assertIn("not evidence", record["request"]["state"]["search"]["status"])
+
+    def test_cli_non_exhaustive_hacker_news_keeps_usable_evidence(self) -> None:
+        replies = [{"items": []}, {"hits": [{"title": "Workshop calendar", "objectID": "42", "points": 12}],
+                                   "nbHits": 1, "exhaustive": {"nbHits": False}}]
+        output = io.StringIO()
+        with redirect_stdout(output), mock.patch.object(bon, "request_json", side_effect=replies), \
+                mock.patch.object(bon, "ask_jev", return_value={"answers": answers(STRONG, overlaps=[0.1])}):
+            self.assertEqual(bon.main(["A synthetic ceramic workshop scheduling calendar", "--search", "calendar",
+                                       "--no-save", "--json"]), 0)
+        record = json.loads(output.getvalue())
+        self.assertEqual((record["search_status"], record["verdict"]), ("partial", "MAYBE"))
+        self.assertEqual(record["request"]["state"]["prior_art"][0]["title"], "Workshop calendar")
+        self.assertIn("Hacker News results were incomplete", " ".join(record["notes"]))
 
     def test_cli_unexpected_nonpublic_results_do_not_support_build(self) -> None:
         hidden_repo = {

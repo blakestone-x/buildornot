@@ -456,7 +456,15 @@ def search_hn(query: str, limit: int) -> list[Candidate]:
     if not isinstance(hits, list):
         raise HttpError(0, "expected a 'hits' list in the search response")
     matches: list[Candidate] = []
-    incomplete = inconsistent_page(response, "nbHits", len(hits), limit)
+    # Algolia can return an approximate count (even zero after a timeout).
+    # Both response shapes occur; missing optional flags remain compatible.
+    exhaustive = response.get("exhaustive", {})
+    incomplete = (
+        not isinstance(exhaustive, dict)
+        or exhaustive.get("nbHits", True) is not True
+        or response.get("exhaustiveNbHits", True) is not True
+        or inconsistent_page(response, "nbHits", len(hits), limit)
+    )
     for hit in hits:
         if not isinstance(hit, dict):
             continue
